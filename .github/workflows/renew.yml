@@ -2,30 +2,38 @@ name: Katabump Auto Renew
 
 on:
   schedule:
-    # 错峰每 6 小时运行一次（UTC 4:23/10:23/16:23/22:23，即北京时间 12:23/18:23/00:23/06:23）
-    - cron: '23 4,10,16,22 * * *'
+    # 错峰每 2 小时运行一次（每天 12 次，避开整点/半点高峰，北京时间偶数小时 23 分）
+    - cron: '23 */2 * * *'
   workflow_dispatch: # 允许手动触发
+
+permissions:
+  contents: write
+
+concurrency:
+  group: "katabump-auto-renew"
+  cancel-in-progress: false
 
 jobs:
   renew:
     runs-on: ubuntu-latest
-    
+
     steps:
     - uses: actions/checkout@v4
-    
+
     - name: Setup Node.js
       uses: actions/setup-node@v4
       with:
         node-version: '20'
-        
+
     - name: Install Dependencies
       run: |
         sudo apt-get update
         sudo apt-get install -y xvfb
         npm install
         npx playwright install-deps chrome
-      
+
     - name: Run Renew Script
+      id: renew_step
       env:
         # 将 USERS_JSON 配置在 GitHub Repository Secrets 中
         # 格式: [{"username": "xxx", "password": "xxx"}, ...]
@@ -42,3 +50,53 @@ jobs:
       with:
         name: screenshots
         path: screenshots/
+
+    - name: Update Run Status & Keep Repo Active
+      if: always()
+      env:
+        RENEW_OUTCOME: ${{ steps.renew_step.outcome }}
+        EVENT_NAME: ${{ github.event_name }}
+        RUN_NUMBER: ${{ github.run_number }}
+        RUN_ID: ${{ github.run_id }}
+      run: |
+        STATUS_FILE="run_status.txt"
+        COUNT=0
+        if [ -f "$STATUS_FILE" ]; then
+          PREV=$(awk '/^Total Runs: [0-9][0-9]*$/{print $3; exit}' "$STATUS_FILE")
+          if [[ "$PREV" =~ ^[0-9]+$ ]]; then
+            COUNT=$PREV
+          fi
+        fi
+        COUNT=$((COUNT + 1))
+
+        TIME_BJT=$(TZ='Asia/Shanghai' date '+%Y-%m-%d %H:%M:%S CST')
+        TIME_UTC=$(date -u '+%Y-%m-%d %H:%M:%S UTC')
+        NEW_LINE="[$TIME_BJT] #$COUNT | run=#$RUN_NUMBER | trigger=$EVENT_NAME | status=$RENEW_OUTCOME | id=$RUN_ID"
+
+        HISTORY=""
+        if [ -f "$STATUS_FILE" ]; then
+          HISTORY=$(awk '/^--- Recent History ---/{flag=1; next} flag && NF {print; if (++n >= 49) exit}' "$STATUS_FILE")
+        fi
+
+        {
+          echo "Katabump Auto Renew - Run Status Log"
+          echo "Total Runs: $COUNT"
+          echo "Last Run (BJT): $TIME_BJT"
+          echo "Last Run (UTC): $TIME_UTC"
+          echo "Last Trigger: $EVENT_NAME"
+          echo "Last Status: $RENEW_OUTCOME"
+          echo "Last Workflow Run: #$RUN_NUMBER (ID: $RUN_ID)"
+          echo ""
+          echo "--- Recent History ---"
+          echo "$NEW_LINE"
+          if [ -n "$HISTORY" ]; then
+            echo "$HISTORY"
+          fi
+        } > "$STATUS_FILE"
+
+        git config user.name "github-actions[bot]"
+        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+        git add "$STATUS_FILE"
+        git commit -m "chore: record auto-renew run #$COUNT ($RENEW_OUTCOME) [skip ci]"
+        git pull --rebase origin main || true
+        git push origin HEAD:main
