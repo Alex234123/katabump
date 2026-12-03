@@ -2,8 +2,8 @@ name: Katabump Auto Renew
 
 on:
   schedule:
-    # 每天 UTC 0点 (北京时间 8点) 运行
-    - cron: '0 0 * * *'
+    # 每 6 小时运行一次（UTC 0/6/12/18 点，即北京时间 8/14/20/2 点）
+    - cron: '0 0,6,12,18 * * *'
   workflow_dispatch: # 允许手动触发
 
 jobs:
