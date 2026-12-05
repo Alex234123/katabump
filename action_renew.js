@@ -259,19 +259,53 @@ function maskEmail(email) {
 }
 
 // 把人类可读的日期 ("Dec 10, 2026" / "2026-12-10" / "10 Dec 2026" 等) 转成 "YYYY-MM-DD"; 解析失败返回 null
+const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+
 function normalizeDate(str) {
     if (!str) return null;
     const s = String(str).trim();
     if (!s || /unknown/i.test(s)) return null;
-    const m = s.match(/([A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4})/);
+    const m = s.match(/([A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}|\d{1,2}\s+[A-Za-z]{3,9}|\d{1,2}\/\d{1,2}|[A-Za-z]{3,9}\s+\d{1,2})/);
     const chunk = m ? m[1] : s;
+    const now = new Date();
+    const curY = now.getUTCFullYear();
+    const iso = (y, mo, da) => `${y}-${String(mo + 1).padStart(2, '0')}-${String(da).padStart(2, '0')}`;
+    // 全部按 UTC 解析: 本地时区解析 "Dec 8" 这类日期会在 UTC+8 下把日期推前一天
+    // YYYY-MM-DD 或 YYYY/MM/DD
+    const ymd = chunk.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+    if (ymd) return iso(+ymd[1], +ymd[2] - 1, +ymd[3]);
+    // 月名在前: "Dec 8" / "December 8, 2026"
+    const mn = chunk.match(/^([A-Za-z]{3,9})\s+(\d{1,2}),?\s*(\d{4})?$/);
+    if (mn) {
+        const mo = MONTHS[mn[1].slice(0, 3).toLowerCase()];
+        if (mo === undefined) return null;
+        const y = mn[3] ? +mn[3] : curY;
+        let d = new Date(Date.UTC(y, mo, +mn[2]));
+        // 无年份且已过去 (下次可续期日在未来) -> 顺延到明年
+        if (!mn[3] && d < now) d = new Date(Date.UTC(y + 1, mo, +mn[2]));
+        return d.toISOString().slice(0, 10);
+    }
+    // 日在前: "8 Dec" / "8 December 2026"
+    const dm = chunk.match(/^(\d{1,2})\s+([A-Za-z]{3,9})\s*(\d{4})?$/);
+    if (dm) {
+        const mo = MONTHS[dm[2].slice(0, 3).toLowerCase()];
+        if (mo === undefined) return null;
+        const y = dm[3] ? +dm[3] : curY;
+        let d = new Date(Date.UTC(y, mo, +dm[1]));
+        if (!dm[3] && d < now) d = new Date(Date.UTC(y + 1, mo, +dm[1]));
+        return d.toISOString().slice(0, 10);
+    }
+    // MM/DD, 无年份: JS 的 Date.parse 会默认成 2001 年, 必须手动补年份
+    const md = chunk.match(/^(\d{1,2})\/(\d{1,2})$/);
+    if (md) {
+        let d = new Date(Date.UTC(curY, +md[1] - 1, +md[2]));
+        if (d < now) d = new Date(Date.UTC(curY + 1, +md[1] - 1, +md[2]));
+        return d.toISOString().slice(0, 10);
+    }
     const t = Date.parse(chunk);
     if (Number.isNaN(t)) return null;
     const d = new Date(t);
-    const y = d.getUTCFullYear();
-    const mo = String(d.getUTCMonth() + 1).padStart(2, '0');
-    const da = String(d.getUTCDate()).padStart(2, '0');
-    return `${y}-${mo}-${da}`;
+    return iso(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
 }
 
 // 纯文本提取 (可单元测试): 从后台页面的可见文本里找到期日和在线状态, 全部尽力而为, 找不到就是 null
