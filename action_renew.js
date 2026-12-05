@@ -239,6 +239,101 @@ function getUsers() {
     return [];
 }
 
+// ==================== expiry.json support (server-manager) ====================
+// 只有 Action 能看到 KataBump 后台, 所以它在每次运行时收集每个服务器的数据,
+// 写到仓库根目录的 expiry.json 里; 服务器端的机器人只读这个文件来决定何时触发 Action。
+// 注意: 这里绝不写密码; 账号邮箱只写掩码形式。
+
+// 输出北京时间的 ISO 时间, 如 2026-12-05T14:30:00+08:00
+function beijingISO(d) {
+    const date = d instanceof Date ? d : new Date(d);
+    return new Date(date.getTime() + 8 * 3600 * 1000).toISOString().replace('Z', '+08:00');
+}
+
+// 邮箱掩码: jiajinfeng8@gmail.com -> j***@gmail.com
+function maskEmail(email) {
+    const s = String(email || '');
+    const at = s.indexOf('@');
+    if (at <= 0) return s ? s[0] + '***' : '***';
+    return s[0] + '***@' + s.slice(at + 1);
+}
+
+// 把人类可读的日期 ("Dec 10, 2026" / "2026-12-10" / "10 Dec 2026" 等) 转成 "YYYY-MM-DD"; 解析失败返回 null
+function normalizeDate(str) {
+    if (!str) return null;
+    const s = String(str).trim();
+    if (!s || /unknown/i.test(s)) return null;
+    const m = s.match(/([A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4})/);
+    const chunk = m ? m[1] : s;
+    const t = Date.parse(chunk);
+    if (Number.isNaN(t)) return null;
+    const d = new Date(t);
+    const y = d.getUTCFullYear();
+    const mo = String(d.getUTCMonth() + 1).padStart(2, '0');
+    const da = String(d.getUTCDate()).padStart(2, '0');
+    return `${y}-${mo}-${da}`;
+}
+
+// 纯文本提取 (可单元测试): 从后台页面的可见文本里找到期日和在线状态, 全部尽力而为, 找不到就是 null
+function extractServerInfoFromText(text) {
+    const out = { name: null, expiry: null, online: null };
+    if (!text) return out;
+    const flat = String(text).replace(/\s+/g, ' ');
+    // 到期日: 在 "expir*" / "renew" 关键词后 160 个字符内找日期
+    for (const kw of ['expir', 'renew']) {
+        const idx = flat.toLowerCase().indexOf(kw);
+        if (idx === -1) continue;
+        const win = flat.slice(idx, idx + 160);
+        const dm = win.match(/(\d{4}[-/]\d{1,2}[-/]\d{1,2}|[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4})/);
+        if (dm) {
+            out.expiry = normalizeDate(dm[1]);
+            if (out.expiry) break;
+        }
+    }
+    // 在线状态: "status" 附近的 online/offline; 找不到就看页面前 400 字有没有独立的 Online/Offline
+    const sm = flat.match(/status[^A-Za-z]{0,12}(online|offline)/i);
+    if (sm) out.online = /^online/i.test(sm[1]);
+    else if (/\bonline\b/i.test(flat.slice(0, 400))) out.online = true;
+    else if (/\boffline\b/i.test(flat.slice(0, 400))) out.online = false;
+    return out;
+}
+
+// 读取当前后台页面 (服务器详情页) 的名字/到期日/在线状态。防御性: 永远不抛异常。
+async function extractServerInfo(page) {
+    const out = { name: null, expiry: null, online: null };
+    try {
+        const text = await page.evaluate(() => (document.body ? document.body.innerText : '')).catch(() => '');
+        const fromText = extractServerInfoFromText(text);
+        out.expiry = fromText.expiry;
+        out.online = fromText.online;
+        // 名字优先取页面主标题 h1, 其次取 document title (排除纯 "KataBump" 的标题)
+        try {
+            const h1 = await page.locator('h1').first().innerText({ timeout: 3000 }).catch(() => null);
+            if (h1 && h1.trim()) out.name = h1.trim().slice(0, 100);
+        } catch (e) { /* ignore */ }
+        if (!out.name) {
+            try {
+                const t = await page.title().catch(() => '');
+                if (t && t.trim() && !/katabump/i.test(t)) out.name = t.trim().slice(0, 100);
+            } catch (e) { /* ignore */ }
+        }
+    } catch (e) {
+        console.log('[expiry] 提取服务器信息失败:', e.message);
+    }
+    return out;
+}
+
+function writeExpiryJson(records) {
+    const payload = {
+        updatedAt: beijingISO(new Date()),
+        servers: records,
+    };
+    const file = path.join(__dirname, 'expiry.json');
+    fs.writeFileSync(file, JSON.stringify(payload, null, 2) + '\n', 'utf8');
+    console.log(`[expiry] 已写入 ${file} (${records.length} 条服务器记录)`);
+}
+// ================== expiry.json support 结束 ==================
+
 async function attemptTurnstileCdp(page) {
     const frames = page.frames();
     for (const frame of frames) {
@@ -340,9 +435,27 @@ async function attemptTurnstileCdp(page) {
     await page.addInitScript(INJECTED_SCRIPT);
     console.log('注入脚本已添加。');
 
+    // 收集本轮所有账号的服务器记录, 最后统一写 expiry.json
+    const serverRecords = [];
+
     for (let i = 0; i < users.length; i++) {
         const user = users[i];
         console.log(`\n=== 正在处理用户 ${i + 1}/${users.length} ===`); // 隐去具体邮箱 logging
+
+        // 本轮该账号对应的服务器记录 (写入 expiry.json 用; 邮箱做掩码, 绝不写密码)
+        const record = {
+            account: maskEmail(user.username || ''),
+            name: null,
+            expiry: null,
+            nextRenewable: null,
+            online: null,
+            lastResult: 'failed',
+            lastCheck: beijingISO(new Date()),
+        };
+        const finishRecord = () => {
+            record.lastCheck = beijingISO(new Date());
+            serverRecords.push(record);
+        };
 
         try {
             if (page.isClosed()) {
@@ -422,6 +535,7 @@ async function attemptTurnstileCdp(page) {
 
                         await sendTelegramMessage(`❌ *登录失败*\n用户: ${user.username}\n原因: 账号或密码错误`, failShotPath);
 
+                        finishRecord();
                         continue;
                     }
                 } catch (e) { }
@@ -433,12 +547,35 @@ async function attemptTurnstileCdp(page) {
             console.log('正在寻找 "See" 链接...');
             try {
                 await page.getByRole('link', { name: 'See' }).first().waitFor({ timeout: 15000 });
+                // 从 "See" 所在的行/卡片里取服务器名候选 (启发式, 仅作候选; 详情页 h1 优先)
+                try {
+                    const rowText = await page.getByRole('link', { name: 'See' }).first().evaluate((el) => {
+                        const row = el.closest('tr') || el.closest('li') || el.closest('div');
+                        return row ? row.innerText : '';
+                    }).catch(() => '');
+                    if (rowText) {
+                        const lines = rowText.split('\n').map((s) => s.trim()).filter(Boolean);
+                        const skip = /^(see|renew|manage|online|offline|free|gratuit|start|stop|restart)$/i;
+                        const cand = lines.find((l) => !skip.test(l) && l.length <= 64);
+                        if (cand) record.name = cand;
+                    }
+                } catch (e) { /* 忽略, 名字可为空 */ }
                 await page.waitForTimeout(1000);
                 await page.getByRole('link', { name: 'See' }).first().click();
             } catch (e) {
                 console.log('未找到 "See" 按钮。');
+                finishRecord();
                 continue;
             }
+
+            // --- 收集服务器信息 (详情页文本 -> expiry.json) ---
+            try {
+                await page.waitForTimeout(1500);
+                const info = await extractServerInfo(page);
+                if (info.name) record.name = info.name;
+                if (info.expiry) record.expiry = info.expiry;
+                if (info.online !== null && info.online !== undefined) record.online = info.online;
+            } catch (e) { console.log('[expiry] 提取服务器信息失败:', e.message); }
 
             // --- Renew 逻辑 ---
             let renewSuccess = false;
@@ -507,6 +644,8 @@ async function attemptTurnstileCdp(page) {
                                     }
 
                                     console.log(`   >> ⏳ 暂无法续期。下次可用时间: ${dateStr}`);
+                                    record.nextRenewable = normalizeDate(dateStr);
+                                    record.lastResult = 'not_yet';
 
                                     // 截图证明
                                     const fs = require('fs');
@@ -573,6 +712,18 @@ async function attemptTurnstileCdp(page) {
 
                             await sendTelegramMessage(`✅ *续期成功*\n用户: ${user.username}\n状态: 服务器已成功续期！`, successShotPath);
                             renewSuccess = true;
+                            record.lastResult = 'renewed';
+                            // 续期成功后重新读取新的到期时间 (防御性读取: 读不到就记 null, 不中断流程)
+                            try {
+                                await page.waitForTimeout(2000);
+                                await page.reload();
+                                await page.waitForTimeout(2500);
+                                const infoAfter = await extractServerInfo(page);
+                                if (infoAfter.expiry) record.expiry = infoAfter.expiry;
+                                if (infoAfter.name) record.name = infoAfter.name;
+                                if (infoAfter.online !== null && infoAfter.online !== undefined) record.online = infoAfter.online;
+                                if (!record.expiry) console.log('[expiry] 续期后未读到新的到期时间, 记为 null');
+                            } catch (e) { console.log('[expiry] 续期后读取新到期时间失败:', e.message); }
                             break;
                         } else {
                             console.log('   >> 模态框仍打开但无错误？重试循环...');
@@ -611,8 +762,12 @@ async function attemptTurnstileCdp(page) {
             console.log('截图失败:', e.message);
         }
 
+        finishRecord();
         console.log(`用户处理完成\n`);
     }
+
+    // --- 写入 expiry.json (供服务器端机器人读取; 即使个别账号失败也照常写) ---
+    try { writeExpiryJson(serverRecords); } catch (e) { console.error('[expiry] 写入 expiry.json 失败:', e.message); }
 
     console.log('完成。');
     await browser.close();
