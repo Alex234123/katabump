@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-15T20:54:20.208+08:00",
+  "updatedAt": "2026-12-16T00:15:48.777+08:00",
   "servers": [
     {
       "account": "1***@qq.com",
@@ -8,7 +8,7 @@
       "nextRenewable": "2026-12-17",
       "online": null,
       "lastResult": "not_yet",
-      "lastCheck": "2026-12-15T20:53:21.121+08:00"
+      "lastCheck": "2026-12-16T00:14:42.079+08:00"
     },
     {
       "account": "j***@gmail.com",
@@ -17,7 +17,7 @@
       "nextRenewable": "2026-12-17",
       "online": null,
       "lastResult": "not_yet",
-      "lastCheck": "2026-12-15T20:53:50.517+08:00"
+      "lastCheck": "2026-12-16T00:15:14.173+08:00"
     },
     {
       "account": "b***@forliion.com",
@@ -26,7 +26,7 @@
       "nextRenewable": "2026-12-16",
       "online": null,
       "lastResult": "not_yet",
-      "lastCheck": "2026-12-15T20:54:20.208+08:00"
+      "lastCheck": "2026-12-16T00:15:48.777+08:00"
     }
   ]
 }
