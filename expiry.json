@@ -1,32 +1,32 @@
 {
-  "updatedAt": "2026-12-18T06:20:58.429+08:00",
+  "updatedAt": "2026-12-20T12:01:14.581+08:00",
   "servers": [
     {
       "account": "1***@qq.com",
-      "name": "Your server",
-      "expiry": "2026-12-22",
-      "nextRenewable": "2026-12-21",
+      "name": null,
+      "expiry": null,
+      "nextRenewable": null,
       "online": null,
-      "lastResult": "not_yet",
-      "lastCheck": "2026-12-18T06:19:58.668+08:00"
+      "lastResult": "failed",
+      "lastCheck": "2026-12-20T12:00:03.657+08:00"
     },
     {
       "account": "j***@gmail.com",
-      "name": "Your server",
-      "expiry": "2026-12-22",
-      "nextRenewable": "2026-12-21",
+      "name": null,
+      "expiry": null,
+      "nextRenewable": null,
       "online": null,
-      "lastResult": "not_yet",
-      "lastCheck": "2026-12-18T06:20:28.344+08:00"
+      "lastResult": "failed",
+      "lastCheck": "2026-12-20T12:00:39.253+08:00"
     },
     {
       "account": "b***@forliion.com",
-      "name": "Your server",
-      "expiry": "2026-12-21",
-      "nextRenewable": "2026-12-20",
+      "name": null,
+      "expiry": null,
+      "nextRenewable": null,
       "online": null,
-      "lastResult": "not_yet",
-      "lastCheck": "2026-12-18T06:20:58.429+08:00"
+      "lastResult": "failed",
+      "lastCheck": "2026-12-20T12:01:14.581+08:00"
     }
   ]
 }
