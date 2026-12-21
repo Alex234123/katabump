@@ -265,6 +265,8 @@ function normalizeDate(str) {
     if (!str) return null;
     const s = String(str).trim();
     if (!s || /unknown/i.test(s)) return null;
+    const cn = s.match(/(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/);
+    if (cn) return `${cn[1]}-${String(+cn[2]).padStart(2,'0')}-${String(+cn[3]).padStart(2,'0')}`;
     const m = s.match(/([A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}|\d{1,2}\s+[A-Za-z]{3,9}|\d{1,2}\/\d{1,2}|[A-Za-z]{3,9}\s+\d{1,2})/);
     const chunk = m ? m[1] : s;
     const now = new Date();
@@ -314,19 +316,19 @@ function extractServerInfoFromText(text) {
     if (!text) return out;
     const flat = String(text).replace(/\s+/g, ' ');
     // 到期日: 在 "expir*" / "renew" 关键词后 160 个字符内找日期
-    for (const kw of ['expir', 'renew']) {
+    for (const kw of ['expir', 'renew', '到期', '过期', '续期', '有效期']) {
         const idx = flat.toLowerCase().indexOf(kw);
         if (idx === -1) continue;
         const win = flat.slice(idx, idx + 160);
-        const dm = win.match(/(\d{4}[-/]\d{1,2}[-/]\d{1,2}|[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4})/);
+        const dm = win.match(/(\d{4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日|\d{4}[-/]\d{1,2}[-/]\d{1,2}|[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4})/);
         if (dm) {
             out.expiry = normalizeDate(dm[1]);
             if (out.expiry) break;
         }
     }
     // 在线状态: "status" 附近的 online/offline; 找不到就看页面前 400 字有没有独立的 Online/Offline
-    const sm = flat.match(/status[^A-Za-z]{0,12}(online|offline)/i);
-    if (sm) out.online = /^online/i.test(sm[1]);
+    const sm = flat.match(/status[^A-Za-z]{0,12}(online|offline)/i) || flat.match(/状态[^\u4e00-\u9fa5]{0,6}(在线|离线)/);
+    if (sm) out.online = /^(online|在线)$/i.test(sm[1]);
     else if (/\bonline\b/i.test(flat.slice(0, 400))) out.online = true;
     else if (/\boffline\b/i.test(flat.slice(0, 400))) out.online = false;
     return out;
@@ -414,6 +416,53 @@ async function attemptTurnstileCdp(page) {
             }
         } catch (e) { }
     }
+    return false;
+}
+
+
+// --- Debug snapshot: log URL/title/text + screenshot (never logs credentials) ---
+async function debugSnapshot(page, label, idx, username) {
+    try {
+        const url = page.url();
+        const title = await page.title().catch(() => '');
+        let text = await page.evaluate(() => document.body ? document.body.innerText : '').catch(() => '');
+        if (username) text = text.split(username).join('***');
+        text = text.replace(/\s+/g, ' ').slice(0, 600);
+        console.log(`[debug:${label}] url=${url} title=${title}`);
+        console.log(`[debug:${label}] text=${text}`);
+        const dir = path.join(process.cwd(), 'screenshots');
+        fs.mkdirSync(dir, { recursive: true });
+        const shot = path.join(dir, `user_${idx + 1}_${label}.png`);
+        await page.screenshot({ path: shot, fullPage: true }).catch(e => console.log('[debug] screenshot failed:', e.message));
+        console.log(`[debug:${label}] screenshot=${shot}`);
+        return shot;
+    } catch (e) { console.log('[debug] snapshot failed:', e.message); return null; }
+}
+
+async function turnstileTokenLen(page) {
+    try {
+        return await page.evaluate(() => {
+            const els = document.querySelectorAll('input[name="cf-turnstile-response"], textarea[name="cf-turnstile-response"]');
+            let m = 0; els.forEach(e => { m = Math.max(m, (e.value || '').length); });
+            return m;
+        });
+    } catch (e) { return 0; }
+}
+
+// Click Turnstile once, then wait for token; re-click only if no token after 15s. Max ~60s.
+async function solveTurnstile(page, label) {
+    let lastClick = 0;
+    for (let sec = 0; sec < 60; sec++) {
+        const len = await turnstileTokenLen(page);
+        if (len > 20) { console.log(`[turnstile:${label}] token ready (len=${len}) after ${sec}s`); return true; }
+        if (sec - lastClick >= 15 || lastClick === 0 && sec === 0) {
+            const clicked = await attemptTurnstileCdp(page);
+            console.log(`[turnstile:${label}] t=${sec}s tokenLen=${len} click=${clicked}`);
+            if (clicked) lastClick = sec; else if (sec > 10) { console.log(`[turnstile:${label}] no widget found, giving up`); return false; }
+        }
+        await page.waitForTimeout(1000);
+    }
+    console.log(`[turnstile:${label}] timeout, tokenLen=${await turnstileTokenLen(page)}`);
     return false;
 }
 
@@ -514,71 +563,54 @@ async function attemptTurnstileCdp(page) {
             }
 
             console.log('正在输入凭据...');
-            try {
-                const emailInput = page.getByRole('textbox', { name: /Email|邮箱/ });
-                await emailInput.waitFor({ state: 'visible', timeout: 5000 });
-                await emailInput.fill(user.username);
-                const pwdInput = page.getByRole('textbox', { name: /Password|密码/ });
-                await pwdInput.fill(user.password);
-                await page.waitForTimeout(500);
-
-                // --- Cloudflare Turnstile Bypass for Login ---
-                console.log('   >> 正在登录前检查 Turnstile (使用 CDP 绕过)...');
-                let cdpClickResult = false;
-                for (let findAttempt = 0; findAttempt < 15; findAttempt++) {
-                    cdpClickResult = await attemptTurnstileCdp(page);
-                    if (cdpClickResult) break;
-                    await page.waitForTimeout(1000);
-                }
-
-                if (cdpClickResult) {
-                    console.log('   >> 登录 CDP 点击生效。正在等待最多 10秒 Cloudflare 成功标志...');
-                    for (let waitSec = 0; waitSec < 10; waitSec++) {
-                        const frames = page.frames();
-                        let isSuccess = false;
-                        for (const f of frames) {
-                            if (f.url().includes('cloudflare')) {
-                                try {
-                                    if (await f.getByText('Success!', { exact: false }).isVisible({ timeout: 500 })) {
-                                        isSuccess = true;
-                                        break;
-                                    }
-                                } catch (e) { }
-                            }
-                        }
-                        if (isSuccess) {
-                            console.log('   >> 登录前 Turnstile 验证成功。');
-                            break;
-                        }
-                        await page.waitForTimeout(1000);
-                    }
-                } else {
-                    console.log('   >> 登录前未检测到或未点击 Turnstile，继续操作...');
-                }
-                // --------------------------------------------
-
-                await page.getByRole('button', { name: /^(Login|登录)$/ }).click();
-
-                // User Request: Check for incorrect password
+            let loggedIn = false;
+            for (let loginAttempt = 1; loginAttempt <= 3 && !loggedIn; loginAttempt++) {
                 try {
-                    const errorMsg = page.getByText(/Incorrect password or no account|密码不正确|账号不存在/);
-                    if (await errorMsg.isVisible({ timeout: 3000 })) {
-                        console.error(`   >> ❌ 登录失败: 用户 ${user.username} 账号或密码错误`);
-                        const failShotPath = path.join(photoDir, `${safeUsername}.png`);
-                        try { await page.screenshot({ path: failShotPath, fullPage: true }); } catch (e) { }
-
-                        await sendTelegramMessage(`❌ *登录失败*\n用户: ${user.username}\n原因: 账号或密码错误`, failShotPath);
-
-                        finishRecord();
-                        continue;
+                    if (loginAttempt > 1) {
+                        await page.goto('https://dashboard.katabump.com/auth/login');
+                        await page.waitForTimeout(2000);
                     }
-                } catch (e) { }
-
-            } catch (e) {
-                console.log('登录错误:', e.message);
+                    const emailInput = page.getByRole('textbox', { name: /Email|邮箱/ });
+                    await emailInput.waitFor({ state: 'visible', timeout: 10000 });
+                    await emailInput.fill(user.username);
+                    const pwdInput = page.getByRole('textbox', { name: /Password|密码/ });
+                    await pwdInput.fill(user.password);
+                    await page.waitForTimeout(500);
+                    const tsOk = await solveTurnstile(page, `login${loginAttempt}`);
+                    console.log(`[login] attempt=${loginAttempt} turnstile=${tsOk}`);
+                    await page.getByRole('button', { name: /^(Login|登录)$/ }).click();
+                    // wait until we leave /auth/login (up to 25s)
+                    for (let w = 0; w < 25; w++) {
+                        await page.waitForTimeout(1000);
+                        if (!page.url().includes('/auth/login')) break;
+                    }
+                    console.log(`[login] attempt=${loginAttempt} url=${page.url()} title=${await page.title().catch(()=>'')}`);
+                    if (!page.url().includes('/auth/login')) { loggedIn = true; break; }
+                    const errText = await page.evaluate(() => document.body ? document.body.innerText : '').catch(() => '');
+                    if (/Incorrect password or no account|密码不正确|账号不存在/.test(errText)) {
+                        console.error('   >> ❌ 登录失败: 账号或密码错误');
+                        const shot = await debugSnapshot(page, 'login_bad_password', i, user.username);
+                        await sendTelegramMessage(`❌ *登录失败*\n用户: ${maskEmail(user.username)}\n原因: 账号或密码错误`, shot);
+                        break;
+                    }
+                    await debugSnapshot(page, `login_stuck_${loginAttempt}`, i, user.username);
+                } catch (e) {
+                    console.log(`[login] attempt=${loginAttempt} error:`, e.message);
+                    await debugSnapshot(page, `login_error_${loginAttempt}`, i, user.username);
+                }
+            }
+            if (!loggedIn) {
+                console.log('[login] 未能登录, 跳过该账号');
+                finishRecord();
+                continue;
+            }
+            // Ensure we are on dashboard list page
+            if (!page.url().includes('/dashboard')) {
+                await page.goto('https://dashboard.katabump.com/dashboard').catch(() => {});
+                await page.waitForTimeout(2000);
             }
 
-            console.log('正在寻找 "See" 链接...');
+            console.log('正在寻找 "See/查看" 链接...');
             try {
                 await page.locator('a[href*="/servers/edit?id="]').or(page.getByRole('link', { name: /^(See|查看|View)$/ })).first().waitFor({ timeout: 15000 });
                 // 从 "See" 所在的行/卡片里取服务器名候选 (启发式, 仅作候选; 详情页 h1 优先)
@@ -597,9 +629,21 @@ async function attemptTurnstileCdp(page) {
                 await page.waitForTimeout(1000);
                 await page.locator('a[href*="/servers/edit?id="]').or(page.getByRole('link', { name: /^(See|查看|View)$/ })).first().click();
             } catch (e) {
-                console.log('未找到 "See" 按钮。');
-                finishRecord();
-                continue;
+                console.log('未找到 "See/查看" 按钮:', e.message);
+                await debugSnapshot(page, 'see_not_found', i, user.username);
+                // one retry via direct dashboard URL
+                try {
+                    await page.goto('https://dashboard.katabump.com/dashboard');
+                    await page.waitForTimeout(3000);
+                    await page.locator('a[href*="/servers/edit?id="]').first().waitFor({ timeout: 10000 });
+                    await page.locator('a[href*="/servers/edit?id="]').first().click();
+                    console.log('[see] direct-dashboard retry succeeded');
+                } catch (e2) {
+                    console.log('[see] retry also failed:', e2.message);
+                    await debugSnapshot(page, 'see_retry_failed', i, user.username);
+                    finishRecord();
+                    continue;
+                }
             }
 
             // --- 收集服务器信息 (详情页文本 -> expiry.json) ---
