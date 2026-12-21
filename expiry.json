@@ -1,32 +1,41 @@
 {
-  "updatedAt": "2026-12-21T20:05:52.501+08:00",
+  "updatedAt": "2026-12-22T05:17:53.771+08:00",
   "servers": [
     {
       "account": "1***@qq.com",
-      "name": "hercinia-aggregator",
-      "expiry": "2026-12-26",
+      "name": null,
+      "expiry": null,
       "nextRenewable": null,
       "online": null,
-      "lastResult": "not_yet",
-      "lastCheck": "2026-12-21T20:04:20.715+08:00"
+      "lastResult": "failed",
+      "lastCheck": "2026-12-22T05:13:22.275+08:00"
     },
     {
       "account": "j***@gmail.com",
-      "name": "hercinia-server",
-      "expiry": "2026-12-26",
+      "name": null,
+      "expiry": null,
       "nextRenewable": null,
       "online": null,
-      "lastResult": "not_yet",
-      "lastCheck": "2026-12-21T20:05:06.541+08:00"
+      "lastResult": "failed",
+      "lastCheck": "2026-12-22T05:14:52.053+08:00"
     },
     {
       "account": "b***@forliion.com",
-      "name": "hercinia-server2",
-      "expiry": "2026-12-25",
+      "name": null,
+      "expiry": null,
       "nextRenewable": null,
       "online": null,
-      "lastResult": "not_yet",
-      "lastCheck": "2026-12-21T20:05:51.606+08:00"
+      "lastResult": "failed",
+      "lastCheck": "2026-12-22T05:16:22.048+08:00"
+    },
+    {
+      "account": "1***@qq.com",
+      "name": null,
+      "expiry": null,
+      "nextRenewable": null,
+      "online": null,
+      "lastResult": "failed",
+      "lastCheck": "2026-12-22T05:17:52.770+08:00"
     }
   ]
 }
