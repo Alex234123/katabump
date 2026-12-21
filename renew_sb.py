@@ -91,9 +91,8 @@ def send_telegram(text, photo_path=None):
     if not token or not chat_id:
         print("[tg] TG_BOT_TOKEN/TG_CHAT_ID not set, skip")
         return
-    # No parse_mode: masked accounts like "j***@gmail.com" contain "***",
-    # which Telegram's Markdown parser rejects with HTTP 400
-    # ("can't parse entities"). Plain text/caption always goes through.
+    # No parse_mode: plain text/caption always goes through (Markdown
+    # parsing previously rejected masked accounts with HTTP 400).
     if photo_path and os.path.isfile(photo_path) and os.path.getsize(photo_path) > 0:
         try:
             boundary = "----katabump" + uuid.uuid4().hex
@@ -457,33 +456,28 @@ def _renew_one(sb, user, idx, record):
 
 
 def load_users():
-    # USERS_JSON = original accounts (managed in GitHub Secrets directly).
-    # USERS_JSON_EXTRA = accounts added one-by-one via the manager bot.
-    # Merge by username (extra wins) so adding one account never requires
-    # re-entering the existing ones.
-    merged = {}
-    for name in ("USERS_JSON", "USERS_JSON_EXTRA"):
-        raw = os.environ.get(name, "").strip()
-        if not raw:
-            continue
-        try:
-            parsed = json.loads(raw)
-        except Exception as e:
-            print(f"{name} parse error: {e}")
-            continue
-        if isinstance(parsed, list):
-            for u in parsed:
-                if isinstance(u, dict) and u.get("username"):
-                    merged[u["username"]] = u
-    return list(merged.values())
+    # USERS_JSON holds the FULL account list. The manager bot keeps the list
+    # in its local encrypted store and overwrites this secret wholesale on
+    # every add, so no merge/extra secret is needed here.
+    raw = os.environ.get("USERS_JSON", "").strip()
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+    except Exception as e:
+        print(f"USERS_JSON parse error: {e}")
+        return []
+    if isinstance(parsed, list):
+        return [u for u in parsed if isinstance(u, dict) and u.get("username")]
+    return []
 
 
 def main():
     users = load_users()
     if not users:
-        print("USERS_JSON/USERS_JSON_EXTRA empty")
+        print("USERS_JSON empty")
         return 1
-    print(f"[users] {len(users)} account(s) after merge")
+    print(f"[users] {len(users)} account(s)")
     for u in users:
         if u.get("username"):
             print(f"::add-mask::{u['username']}")
@@ -527,11 +521,11 @@ def main():
         records.append(record)
         photo = _LATEST_SHOT.get(i)
         if record["lastResult"] == "renewed":
-            send_telegram(f"✅ 续期成功\n用户: {record['account']}\n到期: {record['expiry']}", photo)
+            send_telegram(f"✅ 续期成功\n用户: {user.get('username', '')}\n到期: {record['expiry']}", photo)
         elif record["lastResult"] == "not_yet":
-            send_telegram(f"⏳ 暂无法续期 (还没到时间)\n用户: {record['account']}\n到期: {record['expiry']}", photo)
+            send_telegram(f"⏳ 暂无法续期 (还没到时间)\n用户: {user.get('username', '')}\n到期: {record['expiry']}", photo)
         elif record["lastResult"] == "failed":
-            send_telegram(f"❌ 续期失败\n用户: {record['account']}\n请查看 Action 日志/截图", photo)
+            send_telegram(f"❌ 续期失败\n用户: {user.get('username', '')}\n请查看 Action 日志/截图", photo)
 
     with open("expiry.json", "w", encoding="utf-8") as f:
         json.dump({"updatedAt": now_cst(), "servers": records}, f,
