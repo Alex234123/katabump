@@ -64,3 +64,17 @@ outbound 写 `reality-opts.support-x25519mlkem768: true`，其余接口
 不变（mixed 127.0.0.1:1080、自包含下载官方 release、配置校验、
 出口健康检查、失败打日志尾退出 1）。workflow 不用改，Secret
 不用换。日志应出现 `[proxy] egress via mihomo ok`。
+
+## 自动订阅更新与节点筛选
+
+节点会更新/失效，单节点 NODE_LINK 不够长期用。`setup_proxy.py` 现支持
+`SUB_URL`（仓库 Secret 存订阅链接，不要写进代码）：每次运行拉最新订阅，
+解析全部节点并评分（trojan+ws/443/正规 TLS 优先，家宽/商宽加分，
+Reality mlkem 组因 #109/#110 两内核鉴权失败降到最后，公益/免费降权），
+逐个起 mihomo 实测 egress，第一个通的保留，失败自动换下一个（最多 15 个）。
+订阅全失败时回退 NODE_LINK。
+
+workflow Run 步骤 env 需加一行：`SUB_URL: ${{ secrets.SUB_URL }}`
+（与 NODE_LINK 并列）。requirements-sb.txt 已加 pyyaml 解析订阅。
+日志应出现 `[proxy] subscription: N nodes`、`trying i/...`、
+`egress via mihomo ok, selected: <节点名>`。
