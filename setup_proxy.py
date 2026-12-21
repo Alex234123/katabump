@@ -3,7 +3,8 @@
 
 Written from scratch (no remote script execution). Supports the link types
 we actually use: vless (incl. Reality + xtls-rprx-vision, ws/grpc),
-trojan, shadowsocks. The link itself comes from the NODE_LINK secret and
+trojan (incl. ws/grpc), hysteria2 (incl. port hopping), shadowsocks.
+The link itself comes from the NODE_LINK secret and
 is never printed.
 
 Why mihomo and not sing-box (run #109): the subscription node is a
@@ -93,7 +94,7 @@ def vless_proxy(u, params):
 
 
 def trojan_proxy(u, params):
-    return {
+    proxy = {
         "name": PROXY_NAME,
         "type": "trojan",
         "server": u.hostname,
@@ -101,8 +102,62 @@ def trojan_proxy(u, params):
         "password": unquote(u.username or ""),
         "udp": True,
         "sni": q(params, "sni") or u.hostname,
-        "skip-cert-verify": q(params, "allowInsecure") in ("1", "true"),
+        "skip-cert-verify": q(params, "allowInsecure", q(params, "insecure")) in ("1", "true"),
     }
+    if not proxy["password"]:
+        raise SystemExit("[proxy] trojan link missing password")
+    fp = q(params, "fp")
+    if fp:
+        proxy["client-fingerprint"] = fp
+    alpn = q(params, "alpn")
+    if alpn:
+        proxy["alpn"] = [a for a in alpn.split(",") if a]
+    # Subscription trojan nodes are ws transport (run #110 follow-up):
+    # dropping network/ws-opts would dial plain trojan and fail.
+    network = q(params, "type", "tcp")
+    if network in ("ws", "grpc"):
+        proxy["network"] = network
+        if network == "ws":
+            proxy["ws-opts"] = {"path": q(params, "path", "/")}
+            host = q(params, "host")
+            if host:
+                proxy["ws-opts"]["headers"] = {"Host": host}
+        else:
+            proxy["grpc-opts"] = {"grpc-service-name": q(params, "serviceName")}
+    return proxy
+
+
+def hysteria2_proxy(u, params):
+    proxy = {
+        "name": PROXY_NAME,
+        "type": "hysteria2",
+        "server": u.hostname,
+        "port": u.port or 443,
+        "password": unquote(u.username or ""),
+        "udp": True,
+        "sni": q(params, "sni") or u.hostname,
+        "skip-cert-verify": q(params, "insecure", q(params, "allowInsecure")) in ("1", "true"),
+    }
+    if not proxy["password"]:
+        raise SystemExit("[proxy] hysteria2 link missing password")
+    # Port hopping: share links carry mport=..., mihomo wants `ports`.
+    ports = q(params, "mport") or q(params, "ports")
+    if ports:
+        proxy["ports"] = ports
+    obfs = q(params, "obfs")
+    if obfs:
+        proxy["obfs"] = obfs
+        proxy["obfs-password"] = q(params, "obfs-password")
+    for key in ("up", "down"):
+        if q(params, key):
+            proxy[key] = q(params, key)
+    alpn = q(params, "alpn")
+    if alpn:
+        proxy["alpn"] = [a for a in alpn.split(",") if a]
+    fingerprint = q(params, "pinSHA256") or q(params, "fingerprint")
+    if fingerprint:
+        proxy["fingerprint"] = fingerprint
+    return proxy
 
 
 def ss_proxy(link):
@@ -143,6 +198,8 @@ def build_config(link):
             proxy = vless_proxy(u, params)
         elif u.scheme == "trojan":
             proxy = trojan_proxy(u, params)
+        elif u.scheme in ("hysteria2", "hy2"):
+            proxy = hysteria2_proxy(u, params)
         else:
             raise SystemExit(f"unsupported NODE_LINK scheme: {u.scheme}")
     return {
