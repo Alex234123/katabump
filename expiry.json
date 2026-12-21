@@ -1,32 +1,32 @@
 {
-  "updatedAt": "2026-12-21T11:58:56.065+08:00",
+  "updatedAt": "2026-12-21T12:46:21.767+08:00",
   "servers": [
     {
       "account": "1***@qq.com",
-      "name": null,
-      "expiry": null,
+      "name": "hercinia-aggregator",
+      "expiry": "2026-12-26",
       "nextRenewable": null,
       "online": null,
-      "lastResult": "failed",
-      "lastCheck": "2026-12-21T11:54:29.263+08:00"
+      "lastResult": "renewed",
+      "lastCheck": "2026-12-21T12:44:48.996+08:00"
     },
     {
       "account": "j***@gmail.com",
-      "name": null,
-      "expiry": null,
+      "name": "hercinia-server",
+      "expiry": "2026-12-26",
       "nextRenewable": null,
       "online": null,
-      "lastResult": "failed",
-      "lastCheck": "2026-12-21T11:56:42.564+08:00"
+      "lastResult": "renewed",
+      "lastCheck": "2026-12-21T12:45:35.303+08:00"
     },
     {
       "account": "b***@forliion.com",
-      "name": null,
-      "expiry": null,
+      "name": "hercinia-server2",
+      "expiry": "2026-12-25",
       "nextRenewable": null,
       "online": null,
-      "lastResult": "failed",
-      "lastCheck": "2026-12-21T11:58:55.710+08:00"
+      "lastResult": "not_yet",
+      "lastCheck": "2026-12-21T12:46:21.766+08:00"
     }
   ]
 }
