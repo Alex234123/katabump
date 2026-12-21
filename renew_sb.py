@@ -2,7 +2,7 @@
 """KataBump auto-renew, long-term path.
 
 SeleniumBase UC mode (headed under xvfb) + uc_gui_click_captcha() for the
-login Turnstile, egress through a local sing-box mixed proxy (NODE_LINK
+login Turnstile, egress through a local mihomo mixed proxy (NODE_LINK
 secret, see setup_proxy.py) so the exit IP is a clean residential node
 instead of the GitHub runner range Cloudflare flags. Loops over every
 account in USERS_JSON and writes expiry.json in the same schema the
@@ -416,7 +416,7 @@ def main():
     proxy = None
     if os.environ.get("NODE_LINK"):
         proxy = os.environ.get("PROXY_ADDR", "127.0.0.1:1080")
-        print(f"[proxy] browser egress via sing-box mixed {proxy}")
+        print(f"[proxy] browser egress via mihomo mixed {proxy}")
     else:
         print("[proxy] NODE_LINK not set, direct egress (Turnstile likely to fail)")
     preflight_dashboard(proxy)

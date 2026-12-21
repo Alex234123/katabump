@@ -1,12 +1,23 @@
 #!/usr/bin/env python3
-"""Generate a sing-box config from a NODE_LINK share link.
+"""Generate a mihomo config from a NODE_LINK share link and run it.
 
 Written from scratch (no remote script execution). Supports the link types
 we actually use: vless (incl. Reality + xtls-rprx-vision, ws/grpc),
 trojan, shadowsocks. The link itself comes from the NODE_LINK secret and
 is never printed.
+
+Why mihomo and not sing-box (run #109): the subscription node is a
+mihomo-format Reality node with `support-x25519mlkem768: true`. Current
+Xray Reality servers reject a ClientHello without an X25519MLKEM768 key
+share, and sing-box's Reality client strips that share (and the node's
+firefox fingerprint does not carry it), so every connection died with
+"reality verification failed" even though pbk/sid/sni/fp/flow all parsed
+correctly. mihomo offers the hybrid key share when
+`support-x25519mlkem768: true` is set in reality-opts, which is exactly
+how the subscription itself describes this node.
 """
 import base64
+import gzip
 import json
 import os
 import platform
@@ -14,14 +25,14 @@ import shutil
 import socket
 import subprocess
 import sys
-import tarfile
 import time
 import urllib.request
 from urllib.parse import parse_qs, unquote, urlparse
 
-SINGBOX_VERSION = "1.11.15"
+MIHOMO_VERSION = "v1.19.35"
 PROXY_HOST = "127.0.0.1"
 PROXY_PORT = 1080
+PROXY_NAME = "PROXY"
 
 
 def q(params, key, default=""):
@@ -29,70 +40,72 @@ def q(params, key, default=""):
     return vals[0] if vals else default
 
 
-def vless_outbound(u, params):
-    outbound = {
+def vless_proxy(u, params):
+    proxy = {
+        "name": PROXY_NAME,
         "type": "vless",
-        "tag": "proxy",
         "server": u.hostname,
-        "server_port": u.port or 443,
+        "port": u.port or 443,
         "uuid": unquote(u.username or ""),
+        "udp": True,
     }
+    if not proxy["uuid"]:
+        raise SystemExit("[proxy] vless link missing uuid")
     flow = q(params, "flow")
     if flow:
-        outbound["flow"] = flow
+        proxy["flow"] = flow
+    encryption = q(params, "encryption")
+    if encryption and encryption != "none":
+        proxy["encryption"] = encryption
     security = q(params, "security", "none")
     if security in ("tls", "reality"):
-        tls = {
-            "enabled": True,
-            "server_name": q(params, "sni") or u.hostname,
-            "insecure": q(params, "allowInsecure") in ("1", "true"),
-        }
+        proxy["tls"] = True
+        proxy["servername"] = q(params, "sni") or u.hostname
+        proxy["skip-cert-verify"] = q(params, "allowInsecure") in ("1", "true")
         # Reality requires a uTLS fingerprint; default when link omits fp.
         fp = q(params, "fp") or ("chrome" if security == "reality" else "")
         if fp:
-            tls["utls"] = {"enabled": True, "fingerprint": fp}
+            proxy["client-fingerprint"] = fp
         if security == "reality":
             if not q(params, "pbk"):
                 raise SystemExit("[proxy] vless Reality link missing pbk (public_key)")
-            if not outbound["uuid"]:
-                raise SystemExit("[proxy] vless link missing uuid")
-            tls["reality"] = {
-                "enabled": True,
-                "public_key": q(params, "pbk"),
-                "short_id": q(params, "sid"),
+            # Run #109: without the X25519MLKEM768 key share the server
+            # sends us to the camouflage site ("reality verification
+            # failed"). A share link has no standard field for this, so
+            # default it on for Reality; `mlkem=0` in the link opts out.
+            mlkem = q(params, "mlkem", q(params, "support-x25519mlkem768", "1"))
+            proxy["reality-opts"] = {
+                "public-key": q(params, "pbk"),
+                "short-id": q(params, "sid"),
+                "support-x25519mlkem768": mlkem not in ("0", "false"),
             }
-        outbound["tls"] = tls
     network = q(params, "type", "tcp")
-    if network == "ws":
-        outbound["transport"] = {
-            "type": "ws",
-            "path": q(params, "path", "/"),
-            "headers": {"Host": q(params, "host") or q(params, "sni") or u.hostname},
-        }
-    elif network == "grpc":
-        outbound["transport"] = {
-            "type": "grpc",
-            "service_name": q(params, "serviceName"),
-        }
-    return outbound
+    if network in ("ws", "grpc"):
+        proxy["network"] = network
+        if network == "ws":
+            proxy["ws-opts"] = {
+                "path": q(params, "path", "/"),
+                "headers": {"Host": q(params, "host") or q(params, "sni") or u.hostname},
+            }
+        else:
+            proxy["grpc-opts"] = {"grpc-service-name": q(params, "serviceName")}
+    return proxy
 
 
-def trojan_outbound(u, params):
+def trojan_proxy(u, params):
     return {
+        "name": PROXY_NAME,
         "type": "trojan",
-        "tag": "proxy",
         "server": u.hostname,
-        "server_port": u.port or 443,
+        "port": u.port or 443,
         "password": unquote(u.username or ""),
-        "tls": {
-            "enabled": True,
-            "server_name": q(params, "sni") or u.hostname,
-            "insecure": q(params, "allowInsecure") in ("1", "true"),
-        },
+        "udp": True,
+        "sni": q(params, "sni") or u.hostname,
+        "skip-cert-verify": q(params, "allowInsecure") in ("1", "true"),
     }
 
 
-def ss_outbound(link):
+def ss_proxy(link):
     # ss://base64(method:password)@host:port#name  or  ss://base64(...)#name
     body = link[5:].split("#")[0].split("?")[0]
     if "@" in body:
@@ -109,51 +122,51 @@ def ss_outbound(link):
         method, _, password = creds.partition(":")
         host, _, port = hostport.rpartition(":")
     return {
-        "type": "shadowsocks",
-        "tag": "proxy",
+        "name": PROXY_NAME,
+        "type": "ss",
         "server": host,
-        "server_port": int(port),
-        "method": method,
+        "port": int(port),
+        "cipher": method,
         "password": password,
+        "udp": True,
     }
 
 
 def build_config(link):
     link = link.strip()
     if link.startswith("ss://"):
-        outbound = ss_outbound(link)
+        proxy = ss_proxy(link)
     else:
         u = urlparse(link)
         params = parse_qs(u.query)
         if u.scheme == "vless":
-            outbound = vless_outbound(u, params)
+            proxy = vless_proxy(u, params)
         elif u.scheme == "trojan":
-            outbound = trojan_outbound(u, params)
+            proxy = trojan_proxy(u, params)
         else:
             raise SystemExit(f"unsupported NODE_LINK scheme: {u.scheme}")
     return {
-        "log": {"level": "warn"},
-        # DNS must not loop (run #108: "DNS query loopback in
-        # transport[remote]"). The proxy server is a domain name; if the
-        # only DNS server detours through the proxy, resolving that domain
-        # needs the proxy, which needs the domain resolved. So: outbound
-        # server domains resolve via a direct IP-literal DNS server
-        # ("local"), everything else via remote DoT through the proxy.
-        # Both servers are IP literals, so neither needs DNS to reach.
+        "mixed-port": PROXY_PORT,
+        "allow-lan": False,
+        "mode": "rule",
+        "log-level": "warning",
+        "ipv6": False,
+        # No GEOIP/GEOSITE rules below, so no geo databases to download.
+        "geodata-mode": False,
+        "geo-auto-update": False,
         "dns": {
-            "servers": [
-                {"tag": "remote", "address": "tls://8.8.8.8", "detour": "proxy"},
-                {"tag": "local", "address": "1.1.1.1", "detour": "direct"},
-            ],
-            "rules": [{"outbound": ["proxy"], "server": "local"}],
-            "final": "remote",
-            "strategy": "ipv4_only",
+            "enable": True,
+            "ipv6": False,
+            "enhanced-mode": "fake-ip",
+            "fake-ip-range": "198.18.0.1/16",
+            # IP-literal resolvers only: resolving the proxy server's own
+            # domain must not depend on the proxy (run #108 DNS loopback).
+            "default-nameserver": ["system", "223.5.5.5", "8.8.8.8"],
+            "proxy-server-nameserver": ["system", "223.5.5.5", "8.8.8.8"],
+            "nameserver": ["https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query"],
         },
-        "inbounds": [
-            {"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 1080}
-        ],
-        "outbounds": [outbound, {"type": "direct", "tag": "direct"}],
-        "route": {"final": "proxy", "auto_detect_interface": True},
+        "proxies": [proxy],
+        "rules": [f"MATCH,{PROXY_NAME}"],
     }
 
 
@@ -180,40 +193,33 @@ def proxy_egress_ok(timeout=10):
         return False
 
 
-def ensure_singbox():
-    """Return path to sing-box binary, downloading the official release if absent.
+def ensure_mihomo():
+    """Return path to mihomo binary, downloading the official release if absent.
 
     The workflow only runs `python3 setup_proxy.py && ... renew_sb.py` and
-    never installs/starts sing-box itself (root cause of run #107:
+    never installs/starts a proxy core itself (root cause of run #107:
     1080 connection refused). Keep this self-contained so no workflow
     edit is required.
     """
-    found = shutil.which("sing-box")
+    found = shutil.which("mihomo")
     if found:
         return found
-    local = os.path.join(os.getcwd(), "sing-box")
+    local = os.path.join(os.getcwd(), "mihomo")
     if os.path.isfile(local) and os.access(local, os.X_OK):
         return local
-    arch = {"x86_64": "amd64", "amd64": "amd64",
+    arch = {"x86_64": "amd64-v1", "amd64": "amd64-v1",
             "aarch64": "arm64", "arm64": "arm64"}.get(platform.machine().lower())
     if not arch:
-        raise SystemExit(f"[proxy] unsupported arch for sing-box: {platform.machine()}")
-    name = f"sing-box-{SINGBOX_VERSION}-linux-{arch}"
-    url = (f"https://github.com/SagerNet/sing-box/releases/download/"
-           f"v{SINGBOX_VERSION}/{name}.tar.gz")
-    print(f"[proxy] downloading sing-box v{SINGBOX_VERSION} ({arch})")
-    tar_path = "sing-box.tar.gz"
-    urllib.request.urlretrieve(url, tar_path)
-    with tarfile.open(tar_path) as tf:
-        member = next((m for m in tf.getmembers()
-                       if m.name == f"{name}/sing-box"), None)
-        if member is None:
-            raise SystemExit("[proxy] sing-box binary not found in release tarball")
-        src = tf.extractfile(member)
-        with open(local, "wb") as f:
-            shutil.copyfileobj(src, f)
+        raise SystemExit(f"[proxy] unsupported arch for mihomo: {platform.machine()}")
+    asset = f"mihomo-linux-{arch}-{MIHOMO_VERSION}.gz"
+    url = (f"https://github.com/MetaCubeX/mihomo/releases/download/"
+           f"{MIHOMO_VERSION}/{asset}")
+    print(f"[proxy] downloading mihomo {MIHOMO_VERSION} ({arch})")
+    with urllib.request.urlopen(url, timeout=180) as resp:
+        raw = resp.read()
+    with open(local, "wb") as f:
+        f.write(gzip.decompress(raw))
     os.chmod(local, 0o755)
-    os.remove(tar_path)
     return local
 
 
@@ -223,48 +229,49 @@ def tail_log(path, lines=40):
             tail = f.readlines()[-lines:]
         print(f"[proxy] --- {path} (last {len(tail)} lines) ---")
         print("".join(tail).rstrip())
-        print("[proxy] --- end sing-box log ---")
+        print("[proxy] --- end mihomo log ---")
     except OSError as e:
         print(f"[proxy] cannot read {path}: {e}")
 
 
-def start_singbox(binary, config_path):
-    log_path = "singbox.log"
+def start_mihomo(binary, config_path):
+    log_path = "mihomo.log"
     if port_open():
         print("[proxy] 127.0.0.1:1080 already listening, reusing")
     else:
-        check = subprocess.run([binary, "check", "-c", config_path],
+        config_abs = os.path.abspath(config_path)
+        check = subprocess.run([binary, "-t", "-f", config_abs, "-d", os.getcwd()],
                                capture_output=True, text=True)
         if check.returncode != 0:
-            print("[proxy] sing-box check FAILED:")
+            print("[proxy] mihomo config test FAILED:")
             print((check.stdout + check.stderr).strip())
             return 1
-        print("[proxy] sing-box check ok, starting daemon")
+        print("[proxy] mihomo config test ok, starting daemon")
         log = open(log_path, "ab")
         proc = subprocess.Popen(
-            [binary, "run", "-c", config_path],
+            [binary, "-f", config_abs, "-d", os.getcwd()],
             stdout=log, stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL, start_new_session=True, close_fds=True,
         )
-        with open("singbox.pid", "w") as f:
+        with open("mihomo.pid", "w") as f:
             f.write(str(proc.pid))
         deadline = time.time() + 30
         while time.time() < deadline:
             if proc.poll() is not None:
-                print(f"[proxy] sing-box exited early rc={proc.returncode}")
+                print(f"[proxy] mihomo exited early rc={proc.returncode}")
                 tail_log(log_path)
                 return 1
             if port_open():
                 break
             time.sleep(0.5)
         else:
-            print("[proxy] sing-box did not listen on 1080 within 30s")
+            print("[proxy] mihomo did not listen on 1080 within 30s")
             tail_log(log_path)
             return 1
-        print(f"[proxy] sing-box listening on 127.0.0.1:1080 (pid {proc.pid})")
+        print(f"[proxy] mihomo listening on 127.0.0.1:1080 (pid {proc.pid})")
     for attempt in range(1, 6):
         if proxy_egress_ok():
-            print("[proxy] egress via sing-box ok")
+            print("[proxy] egress via mihomo ok")
             return 0
         print(f"[proxy] egress not ready yet ({attempt}/5)")
         time.sleep(3)
@@ -275,18 +282,18 @@ def start_singbox(binary, config_path):
 
 def main():
     link = os.environ.get("NODE_LINK", "").strip()
-    out_path = sys.argv[1] if len(sys.argv) > 1 else "singbox.json"
+    out_path = sys.argv[1] if len(sys.argv) > 1 else "mihomo.json"
     if not link:
-        print("[proxy] NODE_LINK empty, skipping sing-box config")
+        print("[proxy] NODE_LINK empty, skipping mihomo config")
         return 0
     config = build_config(link)
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(config, f)
     os.chmod(out_path, 0o600)
-    print(f"[proxy] sing-box config written to {out_path} (mixed 127.0.0.1:1080)")
+    print(f"[proxy] mihomo config written to {out_path} (mixed 127.0.0.1:1080)")
     if os.environ.get("SETUP_PROXY_CONFIG_ONLY") == "1":
         return 0
-    return start_singbox(ensure_singbox(), out_path)
+    return start_mihomo(ensure_mihomo(), out_path)
 
 
 if __name__ == "__main__":

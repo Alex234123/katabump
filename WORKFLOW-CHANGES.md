@@ -48,3 +48,19 @@ Connection refused / ERR_PROXY_CONNECTION_FAILED。
 
 注意：NODE_LINK 是单个节点分享链接，存仓库 Secret，不要写进代码。
 只想生成配置不启动时设 `SETUP_PROXY_CONFIG_ONLY=1`。
+
+## #109 根因与修法（reality verification failed）
+
+DNS 修好后 sing-box 出口报 `reality verification failed`。排查确认
+NODE_LINK 解析无误：server/port/uuid/flow/sni/fp/pbk/sid 与订阅节点
+逐字段一致。真正原因是订阅节点带 `support-x25519mlkem768: true`：
+现行 Xray Reality 服务端拒绝不带 X25519MLKEM768 key share 的
+ClientHello，而 sing-box 的 Reality 客户端会去掉这个 share（节点
+fp=firefox 也不带），所以被送去伪装站。备选 Premium 节点参数与
+首选同构（同一 pbk/sid/mlkem），换节点没用。
+
+修法：`setup_proxy.py` 换 mihomo 内核（订阅原生格式），Reality
+outbound 写 `reality-opts.support-x25519mlkem768: true`，其余接口
+不变（mixed 127.0.0.1:1080、自包含下载官方 release、配置校验、
+出口健康检查、失败打日志尾退出 1）。workflow 不用改，Secret
+不用换。日志应出现 `[proxy] egress via mihomo ok`。
