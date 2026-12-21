@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawn, exec } = require('child_process');
 const http = require('http');
+const crypto = require('crypto');
 
 const TG_BOT_TOKEN = process.env.TG_BOT_TOKEN;
 const TG_CHAT_ID = process.env.TG_CHAT_ID;
@@ -226,6 +227,8 @@ function getUsers() {
                 if (u.username && u.username.length > 2) {
                     console.log(`::add-mask::${u.username}`);
                 }
+                if (u.cookie) console.log(`::add-mask::${u.cookie}`);
+                if (u.katabump_s) console.log(`::add-mask::${u.katabump_s}`);
                 if (u.password && u.password.length > 2) {
                     console.log(`::add-mask::${u.password}`);
                 }
@@ -369,6 +372,54 @@ function writeExpiryJson(records) {
     console.log(`[expiry] 已写入 ${file} (${records.length} 条服务器记录)`);
 }
 // ================== expiry.json support 结束 ==================
+
+// ===== Cookie + Altcha 直连续期 (思路参考 dxs1256/katabump-autorenew) =====
+// 登录页 Turnstile 在 Actions runner 上不发 token; 但已登录 cookie 可直接调
+// /api-client/renew, 人机校验是 Altcha PoW (SHA256), 本地可解, 无需浏览器。
+async function cookieRenew(user, record) {
+    const cookie = user.cookie || user.katabump_s;
+    if (!cookie) return false;
+    const base = 'https://dashboard.katabump.com';
+    const headers = { Cookie: `katabump_s=${cookie}`, 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36' };
+    const get = async (url) => axios.get(url, { headers, maxRedirects: 0, validateStatus: () => true });
+    let serverId = user.server_id || user.serverId;
+    if (!serverId) {
+        const dash = await get(base + '/dashboard');
+        const m = String(dash.data).match(/\/servers\/edit\?id=(\d+)/);
+        if (!m) { console.log('[cookie] dashboard 未找到服务器, cookie 可能失效 status=' + dash.status); return false; }
+        serverId = m[1];
+    }
+    const edit = await get(`${base}/servers/edit?id=${serverId}`);
+    if (edit.status !== 200) { console.log('[cookie] edit 页 status=' + edit.status + ' cookie 可能失效'); return false; }
+    const html = String(edit.data);
+    const csrf = (html.match(/name=["']csrf["'][^>]*value=["']([^"']+)["']/) || html.match(/csrf[^a-z0-9]{0,20}([a-f0-9]{32,})/i) || [])[1];
+    const info = extractServerInfoFromText(html.replace(/<[^>]+>/g, ' '));
+    if (info.expiry) record.expiry = info.expiry;
+    const nameM = html.match(/<h1[^>]*>([^<]+)<\/h1>/i);
+    if (nameM) record.name = nameM[1].trim().slice(0,100);
+    if (!csrf) { console.log('[cookie] 未提取到 csrf'); return false; }
+    const ch = await get(base + '/api-client/altcha-challenge');
+    const { challenge, salt, maxnumber } = ch.data || {};
+    if (!challenge) { console.log('[cookie] altcha challenge 异常'); return false; }
+    let n = -1;
+    for (let i = 0; i <= (maxnumber || 500000); i++) {
+        if (crypto.createHash('sha256').update(salt + String(i)).digest('hex') === challenge) { n = i; break; }
+    }
+    if (n < 0) { console.log('[cookie] altcha 求解失败'); return false; }
+    const altcha = Buffer.from(JSON.stringify({ algorithm: 'SHA-256', challenge, number: n, salt, signature: ch.data.signature, took: 0 })).toString('base64');
+    const body = new URLSearchParams({ csrf, altcha }).toString();
+    const res = await axios.post(`${base}/api-client/renew?id=${serverId}`, body, { headers: { ...headers, 'Content-Type': 'application/x-www-form-urlencoded' }, maxRedirects: 0, validateStatus: () => true });
+    const loc = decodeURIComponent(res.headers.location || '');
+    console.log('[cookie] renew status=' + res.status + ' location 含 renew=' + (loc.includes('renew=success') ? 'success' : loc.includes('renew-error') ? 'error' : 'other'));
+    // 续期后重读到期日
+    const edit2 = await get(`${base}/servers/edit?id=${serverId}`);
+    const info2 = extractServerInfoFromText(String(edit2.data).replace(/<[^>]+>/g, ' '));
+    if (info2.expiry) record.expiry = info2.expiry;
+    if (loc.includes('renew=success')) { record.lastResult = 'success'; return true; }
+    if (loc.includes('renew-error')) { record.lastResult = 'not-yet'; return true; } // 未到窗口, 但已读到数据
+    return !!record.expiry;
+}
+
 
 async function attemptTurnstileCdp(page) {
     const frames = page.frames();
@@ -540,6 +591,9 @@ async function solveTurnstile(page, label) {
             serverRecords.push(record);
         };
 
+        if (user.cookie || user.katabump_s) {
+            try { if (await cookieRenew(user, record)) { finishRecord(); continue; } console.log('[cookie] 直连未成功, 回退浏览器登录'); } catch(e){ console.log('[cookie] 直连异常:', e.message); }
+        }
         try {
             if (page.isClosed()) {
                 page = await context.newPage();
