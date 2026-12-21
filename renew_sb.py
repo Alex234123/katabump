@@ -18,6 +18,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from datetime import datetime, timedelta, timezone
 
 BASE = "https://dashboard.katabump.com"
@@ -70,7 +71,21 @@ def extract_expiry(page_text):
     return None
 
 
-def send_telegram(text):
+# Latest screenshot per account index, filled by screenshot() during this
+# run only, so the TG notice always carries that account's own result shot
+# (success / not-yet / failure alike) and never a stale file from a prior run.
+_LATEST_SHOT = {}
+
+
+def _tg_error_detail(e):
+    # Body carries Telegram's description; it never echoes the token.
+    try:
+        return e.read().decode("utf-8", "replace")[:300]
+    except Exception:
+        return ""
+
+
+def send_telegram(text, photo_path=None):
     token = os.environ.get("TG_BOT_TOKEN")
     chat_id = os.environ.get("TG_CHAT_ID")
     if not token or not chat_id:
@@ -78,7 +93,37 @@ def send_telegram(text):
         return
     # No parse_mode: masked accounts like "j***@gmail.com" contain "***",
     # which Telegram's Markdown parser rejects with HTTP 400
-    # ("can't parse entities"). Plain text always goes through.
+    # ("can't parse entities"). Plain text/caption always goes through.
+    if photo_path and os.path.isfile(photo_path) and os.path.getsize(photo_path) > 0:
+        try:
+            boundary = "----katabump" + uuid.uuid4().hex
+            with open(photo_path, "rb") as f:
+                photo = f.read()
+            parts = []
+            for name, value in (("chat_id", chat_id), ("caption", text[:1024])):
+                parts.append(
+                    f"--{boundary}\r\nContent-Disposition: form-data; "
+                    f'name="{name}"\r\n\r\n{value}\r\n'.encode()
+                )
+            parts.append(
+                f"--{boundary}\r\nContent-Disposition: form-data; "
+                f'name="photo"; filename="{os.path.basename(photo_path)}"\r\n'
+                "Content-Type: image/png\r\n\r\n".encode()
+                + photo
+                + f"\r\n--{boundary}--\r\n".encode()
+            )
+            req = urllib.request.Request(
+                f"https://api.telegram.org/bot{token}/sendPhoto",
+                data=b"".join(parts),
+                headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+            )
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                print(f"[tg] sent photo {os.path.basename(photo_path)} (HTTP {resp.status})")
+            return
+        except urllib.error.HTTPError as e:
+            print(f"[tg] sendPhoto failed: HTTP {e.code} {_tg_error_detail(e)}, falling back to text")
+        except Exception as e:
+            print(f"[tg] sendPhoto failed: {e}, falling back to text")
     try:
         data = urllib.parse.urlencode(
             {"chat_id": chat_id, "text": text}
@@ -88,12 +133,7 @@ def send_telegram(text):
         ) as resp:
             print(f"[tg] sent (HTTP {resp.status})")
     except urllib.error.HTTPError as e:
-        # Body carries Telegram's description; it never echoes the token.
-        try:
-            detail = e.read().decode("utf-8", "replace")[:300]
-        except Exception:
-            detail = ""
-        print(f"[tg] send failed: HTTP {e.code} {detail}")
+        print(f"[tg] send failed: HTTP {e.code} {_tg_error_detail(e)}")
     except Exception as e:
         print(f"[tg] send failed: {e}")
 
@@ -101,10 +141,16 @@ def send_telegram(text):
 def screenshot(sb, label):
     try:
         os.makedirs(SHOT_DIR, exist_ok=True)
-        sb.save_screenshot(os.path.join(SHOT_DIR, label + ".png"))
+        path = os.path.join(SHOT_DIR, label + ".png")
+        sb.save_screenshot(path)
         print(f"[shot] saved screenshots/{label}.png")
+        m = re.match(r"user_(\d+)_", label)
+        if m and os.path.isfile(path) and os.path.getsize(path) > 0:
+            _LATEST_SHOT[int(m.group(1))] = path
+        return path
     except Exception as e:
         print(f"[shot] {label} failed: {e}")
+        return None
 
 
 def _sanitize(text, user=None):
@@ -461,12 +507,13 @@ def main():
             print(f"[account{i}] error: {e}")
         record["lastCheck"] = now_cst()
         records.append(record)
+        photo = _LATEST_SHOT.get(i)
         if record["lastResult"] == "renewed":
-            send_telegram(f"✅ 续期成功\n用户: {record['account']}\n到期: {record['expiry']}")
+            send_telegram(f"✅ 续期成功\n用户: {record['account']}\n到期: {record['expiry']}", photo)
         elif record["lastResult"] == "not_yet":
-            send_telegram(f"⏳ 暂无法续期 (还没到时间)\n用户: {record['account']}\n到期: {record['expiry']}")
+            send_telegram(f"⏳ 暂无法续期 (还没到时间)\n用户: {record['account']}\n到期: {record['expiry']}", photo)
         elif record["lastResult"] == "failed":
-            send_telegram(f"❌ 续期失败\n用户: {record['account']}\n请查看 Action 日志/截图")
+            send_telegram(f"❌ 续期失败\n用户: {record['account']}\n请查看 Action 日志/截图", photo)
 
     with open("expiry.json", "w", encoding="utf-8") as f:
         json.dump({"updatedAt": now_cst(), "servers": records}, f,
