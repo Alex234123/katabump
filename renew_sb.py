@@ -89,8 +89,86 @@ def screenshot(sb, label):
     try:
         os.makedirs(SHOT_DIR, exist_ok=True)
         sb.save_screenshot(os.path.join(SHOT_DIR, label + ".png"))
+        print(f"[shot] saved screenshots/{label}.png")
     except Exception as e:
         print(f"[shot] {label} failed: {e}")
+
+
+def _sanitize(text, user=None):
+    text = str(text or "")
+    if user:
+        for secret in (user.get("username"), user.get("password")):
+            if secret:
+                text = text.replace(str(secret), "***")
+    # Never log a full mailbox that a page might echo back.
+    text = re.sub(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", "***@***", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def debug_snapshot(sb, label, user=None):
+    """Screenshot + page state for every login/renew failure path.
+
+    The #106 runs died inside wait_for_element() before renew_one() could
+    screenshot, so the artifact was empty and we could not tell a slow
+    proxy, a Cloudflare interstitial, and a changed login form apart.
+    This records enough to distinguish them without logging credentials.
+    """
+    screenshot(sb, label)
+    try:
+        url = sb.get_current_url()
+    except Exception as e:
+        url = f"<unavailable: {e}>"
+    try:
+        title = sb.get_title()
+    except Exception as e:
+        title = f"<unavailable: {e}>"
+    print(f"[debug:{label}] url={_sanitize(url, user)} title={_sanitize(title, user)!r}")
+    try:
+        state = sb.execute_script(
+            "return {readyState: document.readyState,"
+            " inputs: Array.from(document.querySelectorAll('input')).slice(0,20).map(e=>({"
+            "   type:e.type||'', name:e.name||'', id:e.id||'',"
+            "   placeholder:e.placeholder||'', autocomplete:e.autocomplete||'',"
+            "   visible:!!(e.offsetWidth||e.offsetHeight||e.getClientRects().length)})),"
+            " buttons: Array.from(document.querySelectorAll('button,input[type=submit]'))"
+            "   .slice(0,20).map(e=>(e.innerText||e.value||'').trim()).filter(Boolean),"
+            " iframes: Array.from(document.querySelectorAll('iframe')).slice(0,10)"
+            "   .map(e=>{try{var u=new URL(e.src);return u.origin+u.pathname}catch(_){return ''}})"
+            "};"
+        )
+        print(f"[debug:{label}] state={json.dumps(state, ensure_ascii=False)[:2000]}")
+    except Exception as e:
+        print(f"[debug:{label}] state unavailable: {e}")
+    try:
+        body = _sanitize(sb.get_text("body"), user)
+        print(f"[debug:{label}] body={body[:1200]!r}")
+    except Exception as e:
+        print(f"[debug:{label}] body unavailable: {e}")
+
+
+def preflight_dashboard(proxy):
+    """Check dashboard reachability through the same proxy, no credentials."""
+    opener = urllib.request.build_opener()
+    if proxy:
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({"http": f"http://{proxy}", "https": f"http://{proxy}"})
+        )
+    req = urllib.request.Request(
+        f"{BASE}/auth/login",
+        headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36"},
+    )
+    try:
+        with opener.open(req, timeout=30) as resp:
+            html = resp.read(200000).decode("utf-8", "replace")
+            has_password = bool(re.search(r"type\s*=\s*['\"]password['\"]", html, re.I))
+            title_m = re.search(r"<title[^>]*>(.*?)</title>", html, re.I | re.S)
+            print(
+                f"[preflight] GET /auth/login status={resp.status} "
+                f"final={resp.geturl()} title={_sanitize(title_m.group(1) if title_m else '')!r} "
+                f"password_input_in_html={has_password} bytes={len(html)}"
+            )
+    except Exception as e:
+        print(f"[preflight] GET /auth/login failed via proxy={bool(proxy)}: {type(e).__name__}: {e}")
 
 
 def turnstile_token_len(sb):
@@ -123,12 +201,63 @@ def pass_turnstile(sb, label):
     return turnstile_token_len(sb) > 0
 
 
+PASSWORD_SEL = (
+    "input[type='password'], input[name='password'], input#password, "
+    "input[autocomplete='current-password']"
+)
+EMAIL_SEL = (
+    "input[type='email'], input[name='email'], input[name='username'], "
+    "input#email, input[autocomplete='email'], input[autocomplete='username']"
+)
+
+
+def _wait_password(sb, idx, attempt, timeout=60):
+    """Wait for the login form, logging page state while it loads.
+
+    A bare wait_for_element timeout (the #106 failure) tells us nothing:
+    poll instead so the log shows whether we are stuck on a blank page, a
+    Cloudflare interstitial, or a form whose inputs changed.
+    """
+    deadline = time.time() + timeout
+    last_log = 0
+    while time.time() < deadline:
+        try:
+            if sb.is_element_visible(PASSWORD_SEL):
+                print(f"[login{idx}] password field visible (attempt {attempt})")
+                return True
+        except Exception:
+            pass
+        if time.time() - last_log >= 10:
+            last_log = time.time()
+            try:
+                print(
+                    f"[login{idx}] waiting for password field "
+                    f"url={sb.get_current_url()} title={sb.get_title()!r}"
+                )
+            except Exception as e:
+                print(f"[login{idx}] waiting, page state unavailable: {e}")
+        sb.sleep(1)
+    return False
+
+
 def login(sb, user, idx):
-    sb.uc_open_with_reconnect(f"{BASE}/auth/login", reconnect_time=5)
-    sb.wait_for_element("input[type='password']", timeout=30)
-    email_sel = "input[type='email'], input[name='email'], input[name='username']"
-    sb.type(email_sel, user["username"])
-    sb.type("input[type='password']", user["password"])
+    for attempt in range(1, 3):
+        try:
+            print(f"[login{idx}] opening login page (attempt {attempt}/2)")
+            sb.uc_open_with_reconnect(f"{BASE}/auth/login", reconnect_time=5)
+            if not _wait_password(sb, idx, attempt):
+                debug_snapshot(sb, f"user_{idx}_login_no_password_{attempt}", user)
+                continue
+            sb.type(EMAIL_SEL, user["username"])
+            sb.type(PASSWORD_SEL, user["password"])
+            break
+        except Exception as e:
+            print(f"[login{idx}] attempt {attempt} error: {type(e).__name__}: {e}")
+            debug_snapshot(sb, f"user_{idx}_login_error_{attempt}", user)
+            if attempt == 2:
+                return False
+    else:
+        return False
     pass_turnstile(sb, f"login{idx}")
     # Submit: prefer a real button click, fall back to Enter in password field.
     clicked = False
@@ -146,7 +275,7 @@ def login(sb, user, idx):
         except Exception:
             continue
     if not clicked:
-        sb.press_keys("input[type='password']", "\n")
+        sb.press_keys(PASSWORD_SEL, "\n")
     for _ in range(25):
         sb.sleep(1)
         url = sb.get_current_url()
@@ -155,17 +284,36 @@ def login(sb, user, idx):
             return True
         if "error=captcha" in url:
             print(f"[login{idx}] bounced back: error=captcha")
+            debug_snapshot(sb, f"user_{idx}_login_captcha_bounce", user)
             return False
     print(f"[login{idx}] still on login page: {sb.get_current_url()}")
+    debug_snapshot(sb, f"user_{idx}_login_stuck", user)
     return False
 
 
 def renew_one(sb, user, idx, record):
+    try:
+        return _renew_one(sb, user, idx, record)
+    except Exception as e:
+        # Any unexpected failure (element timeouts included) must leave a
+        # screenshot + page state; previously it propagated to main() and
+        # the artifact was empty.
+        print(f"[account{idx}] renew error: {type(e).__name__}: {e}")
+        debug_snapshot(sb, f"user_{idx}_renew_error", user)
+        record["lastResult"] = "failed"
+        return False
+
+
+def _renew_one(sb, user, idx, record):
     if not login(sb, user, idx):
-        screenshot(sb, f"user_{idx}_login_failed")
+        debug_snapshot(sb, f"user_{idx}_login_failed", user)
         return False
     sb.uc_open_with_reconnect(f"{BASE}/dashboard", reconnect_time=3)
-    sb.wait_for_element("a[href*='/servers/edit?id=']", timeout=30)
+    try:
+        sb.wait_for_element("a[href*='/servers/edit?id=']", timeout=30)
+    except Exception:
+        debug_snapshot(sb, f"user_{idx}_dashboard_no_server_link", user)
+        raise
     # Server name from the table row, skipping action/status words.
     try:
         row_text = sb.execute_script(
@@ -271,6 +419,7 @@ def main():
         print(f"[proxy] browser egress via sing-box mixed {proxy}")
     else:
         print("[proxy] NODE_LINK not set, direct egress (Turnstile likely to fail)")
+    preflight_dashboard(proxy)
 
     from seleniumbase import SB
 
@@ -288,7 +437,8 @@ def main():
         }
         print(f"\n=== account {i}/{len(users)} {record['account']} ===")
         try:
-            kwargs = {"uc": True, "headless": False, "incognito": True}
+            kwargs = {"uc": True, "headless": False, "incognito": True,
+                      "window_size": "1280,720"}
             if proxy:
                 kwargs["proxy"] = proxy
             with SB(**kwargs) as sb:
