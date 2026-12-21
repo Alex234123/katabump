@@ -15,6 +15,7 @@ import os
 import re
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -73,14 +74,26 @@ def send_telegram(text):
     token = os.environ.get("TG_BOT_TOKEN")
     chat_id = os.environ.get("TG_CHAT_ID")
     if not token or not chat_id:
+        print("[tg] TG_BOT_TOKEN/TG_CHAT_ID not set, skip")
         return
+    # No parse_mode: masked accounts like "j***@gmail.com" contain "***",
+    # which Telegram's Markdown parser rejects with HTTP 400
+    # ("can't parse entities"). Plain text always goes through.
     try:
         data = urllib.parse.urlencode(
-            {"chat_id": chat_id, "text": text, "parse_mode": "Markdown"}
+            {"chat_id": chat_id, "text": text}
         ).encode()
-        urllib.request.urlopen(
+        with urllib.request.urlopen(
             f"https://api.telegram.org/bot{token}/sendMessage", data=data, timeout=15
-        )
+        ) as resp:
+            print(f"[tg] sent (HTTP {resp.status})")
+    except urllib.error.HTTPError as e:
+        # Body carries Telegram's description; it never echoes the token.
+        try:
+            detail = e.read().decode("utf-8", "replace")[:300]
+        except Exception:
+            detail = ""
+        print(f"[tg] send failed: HTTP {e.code} {detail}")
     except Exception as e:
         print(f"[tg] send failed: {e}")
 
@@ -449,9 +462,11 @@ def main():
         record["lastCheck"] = now_cst()
         records.append(record)
         if record["lastResult"] == "renewed":
-            send_telegram(f"✅ *续期成功*\n用户: {record['account']}\n到期: {record['expiry']}")
+            send_telegram(f"✅ 续期成功\n用户: {record['account']}\n到期: {record['expiry']}")
+        elif record["lastResult"] == "not_yet":
+            send_telegram(f"⏳ 暂无法续期 (还没到时间)\n用户: {record['account']}\n到期: {record['expiry']}")
         elif record["lastResult"] == "failed":
-            send_telegram(f"❌ *续期失败*\n用户: {record['account']}\n请查看 Action 日志/截图")
+            send_telegram(f"❌ 续期失败\n用户: {record['account']}\n请查看 Action 日志/截图")
 
     with open("expiry.json", "w", encoding="utf-8") as f:
         json.dump({"updatedAt": now_cst(), "servers": records}, f,
