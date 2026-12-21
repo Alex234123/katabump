@@ -29,8 +29,9 @@ jobs:
       run: |
         sudo apt-get update
         sudo apt-get install -y xvfb
-        npm install
-        npx playwright install-deps chrome
+        pip install -r requirements-sb.txt
+        python3 -m playwright install-deps chrome
+        python3 -m playwright install chrome
 
     - name: Run Renew Script
       id: renew_step
@@ -38,11 +39,12 @@ jobs:
         # 将 USERS_JSON 配置在 GitHub Repository Secrets 中
         # 格式: [{"username": "xxx", "password": "xxx"}, ...]
         USERS_JSON: ${{ secrets.USERS_JSON }}
+        NODE_LINK: ${{ secrets.NODE_LINK }}
         HTTP_PROXY: ${{ secrets.HTTP_PROXY }}
         TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
         TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
       # 使用 xvfb-run 模拟有头环境运行
-      run: xvfb-run --auto-servernum --server-args="-screen 0 1280x720x24" node action_renew.js
+      run: python3 setup_proxy.py && xvfb-run --auto-servernum --server-args="-screen 0 1280x720x24" python3 renew_sb.py
 
     - name: Upload Screenshots
       if: always()
