@@ -30,8 +30,7 @@ jobs:
         sudo apt-get update
         sudo apt-get install -y xvfb
         pip install -r requirements-sb.txt
-        python3 -m playwright install-deps chrome
-        python3 -m playwright install chrome
+        seleniumbase install chromedriver
 
     - name: Run Renew Script
       id: renew_step
