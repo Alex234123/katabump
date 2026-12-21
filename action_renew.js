@@ -455,10 +455,10 @@ async function solveTurnstile(page, label) {
     for (let sec = 0; sec < 60; sec++) {
         const len = await turnstileTokenLen(page);
         if (len > 20) { console.log(`[turnstile:${label}] token ready (len=${len}) after ${sec}s`); return true; }
-        if (sec - lastClick >= 15 || lastClick === 0 && sec === 0) {
+        if (sec - lastClick >= 15 || (lastClick === 0 && sec % 3 === 0)) {
             const clicked = await attemptTurnstileCdp(page);
             console.log(`[turnstile:${label}] t=${sec}s tokenLen=${len} click=${clicked}`);
-            if (clicked) lastClick = sec; else if (sec > 10) { console.log(`[turnstile:${label}] no widget found, giving up`); return false; }
+            if (clicked) lastClick = sec; else if (sec > 30) { console.log(`[turnstile:${label}] no widget found, giving up`); return false; }
         }
         await page.waitForTimeout(1000);
     }
