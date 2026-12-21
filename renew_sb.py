@@ -456,16 +456,34 @@ def _renew_one(sb, user, idx, record):
     return False
 
 
+def load_users():
+    # USERS_JSON = original accounts (managed in GitHub Secrets directly).
+    # USERS_JSON_EXTRA = accounts added one-by-one via the manager bot.
+    # Merge by username (extra wins) so adding one account never requires
+    # re-entering the existing ones.
+    merged = {}
+    for name in ("USERS_JSON", "USERS_JSON_EXTRA"):
+        raw = os.environ.get(name, "").strip()
+        if not raw:
+            continue
+        try:
+            parsed = json.loads(raw)
+        except Exception as e:
+            print(f"{name} parse error: {e}")
+            continue
+        if isinstance(parsed, list):
+            for u in parsed:
+                if isinstance(u, dict) and u.get("username"):
+                    merged[u["username"]] = u
+    return list(merged.values())
+
+
 def main():
-    raw = os.environ.get("USERS_JSON", "")
-    try:
-        users = json.loads(raw)
-    except Exception as e:
-        print(f"USERS_JSON parse error: {e}")
-        return 1
+    users = load_users()
     if not users:
-        print("USERS_JSON empty")
+        print("USERS_JSON/USERS_JSON_EXTRA empty")
         return 1
+    print(f"[users] {len(users)} account(s) after merge")
     for u in users:
         if u.get("username"):
             print(f"::add-mask::{u['username']}")
