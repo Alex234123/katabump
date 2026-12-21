@@ -133,7 +133,22 @@ def build_config(link):
             raise SystemExit(f"unsupported NODE_LINK scheme: {u.scheme}")
     return {
         "log": {"level": "warn"},
-        "dns": {"servers": [{"tag": "remote", "address": "tls://8.8.8.8", "detour": "proxy"}]},
+        # DNS must not loop (run #108: "DNS query loopback in
+        # transport[remote]"). The proxy server is a domain name; if the
+        # only DNS server detours through the proxy, resolving that domain
+        # needs the proxy, which needs the domain resolved. So: outbound
+        # server domains resolve via a direct IP-literal DNS server
+        # ("local"), everything else via remote DoT through the proxy.
+        # Both servers are IP literals, so neither needs DNS to reach.
+        "dns": {
+            "servers": [
+                {"tag": "remote", "address": "tls://8.8.8.8", "detour": "proxy"},
+                {"tag": "local", "address": "1.1.1.1", "detour": "direct"},
+            ],
+            "rules": [{"outbound": ["proxy"], "server": "local"}],
+            "final": "remote",
+            "strategy": "ipv4_only",
+        },
         "inbounds": [
             {"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 1080}
         ],
