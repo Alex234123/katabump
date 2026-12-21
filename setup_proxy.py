@@ -337,9 +337,159 @@ def start_mihomo(binary, config_path):
     return 1
 
 
+# ---------- subscription auto-update + node screening ----------
+# Nodes rotate/expire, so a single NODE_LINK goes stale. With SUB_URL set
+# (repo secret, never printed), every run pulls the fresh subscription,
+# scores all nodes, then live-tests egress one by one and keeps the first
+# that works; failures automatically fall through to the next candidate.
+# NODE_LINK remains as fallback if the subscription yields nothing usable.
+
+SUPPORTED_TYPES = {"trojan", "vless", "hysteria2", "ss", "vmess"}
+
+def fetch_subscription(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "clash.meta"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return resp.read().decode("utf-8", "replace")
+
+def parse_subscription(text):
+    try:
+        import yaml
+    except ImportError:
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "pyyaml"],
+                       check=False, capture_output=True)
+        import yaml
+    data = yaml.safe_load(text) or {}
+    proxies = data.get("proxies") or []
+    return [p for p in proxies if isinstance(p, dict) and p.get("server")]
+
+def score_node(p):
+    name = str(p.get("name", ""))
+    typ = str(p.get("type", "")).lower()
+    if typ not in SUPPORTED_TYPES:
+        return -1000
+    score = 0
+    # Proven in Actions (#111): trojan+ws/443/real TLS works; Reality
+    # mlkem group failed on both kernels (#109/#110), so rank it last
+    # but still try it if nothing else connects.
+    if typ == "trojan":
+        score += 50
+        if p.get("network") == "ws":
+            score += 10
+    elif typ == "vless":
+        score += 40
+        if p.get("reality-opts"):
+            score -= 60
+    elif typ == "hysteria2":
+        score += 30
+    elif typ == "vmess":
+        score += 20
+    elif typ == "ss":
+        score += 10
+    if int(p.get("port") or 0) == 443:
+        score += 15
+    if p.get("skip-cert-verify"):
+        score -= 15
+    for kw, pts in (("家宽", 20), ("商宽", 15), ("Premium", 10),
+                    ("香港", 8), ("日本", 6), ("新加坡", 6), ("台湾", 6),
+                    ("公益", -30), ("免费", -20), ("oh-node", -20)):
+        if kw in name:
+            score += pts
+    return score
+
+def config_from_proxy(proxy):
+    proxy = dict(proxy)
+    proxy["name"] = PROXY_NAME
+    base = {
+        "mixed-port": PROXY_PORT, "allow-lan": False, "mode": "rule",
+        "log-level": "warning", "ipv6": False,
+        "geodata-mode": False, "geo-auto-update": False,
+        "dns": {
+            "enable": True, "ipv6": False, "enhanced-mode": "fake-ip",
+            "fake-ip-range": "198.18.0.1/16",
+            "default-nameserver": ["system", "223.5.5.5", "8.8.8.8"],
+            "proxy-server-nameserver": ["system", "223.5.5.5", "8.8.8.8"],
+            "nameserver": ["https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query"],
+        },
+        "proxies": [proxy], "rules": [f"MATCH,{PROXY_NAME}"],
+    }
+    return base
+
+def try_node(binary, proxy, out_path):
+    """Start mihomo on this node; return proc if egress works, else None."""
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump(config_from_proxy(proxy), f)
+    os.chmod(out_path, 0o600)
+    config_abs = os.path.abspath(out_path)
+    check = subprocess.run([binary, "-t", "-f", config_abs, "-d", os.getcwd()],
+                           capture_output=True, text=True)
+    if check.returncode != 0:
+        print("[proxy] config test failed for candidate, skipping")
+        return None
+    log = open("mihomo.log", "ab")
+    proc = subprocess.Popen([binary, "-f", config_abs, "-d", os.getcwd()],
+                            stdout=log, stderr=subprocess.STDOUT,
+                            stdin=subprocess.DEVNULL, start_new_session=True)
+    deadline = time.time() + 15
+    while time.time() < deadline and proc.poll() is None and not port_open():
+        time.sleep(0.5)
+    ok = False
+    if port_open():
+        for _ in range(3):
+            if proxy_egress_ok(timeout=8):
+                ok = True
+                break
+            time.sleep(2)
+    if ok:
+        with open("mihomo.pid", "w") as f:
+            f.write(str(proc.pid))
+        return proc
+    try:
+        proc.terminate(); proc.wait(timeout=5)
+    except Exception:
+        proc.kill()
+    for _ in range(20):
+        if not port_open(timeout=0.3):
+            break
+        time.sleep(0.3)
+    return None
+
+def run_from_subscription(sub_url, out_path, max_tries=15):
+    try:
+        text = fetch_subscription(sub_url)
+        nodes = parse_subscription(text)
+    except Exception as e:
+        print(f"[proxy] subscription fetch/parse failed: {type(e).__name__}")
+        return 1
+    ranked = sorted(nodes, key=score_node, reverse=True)
+    ranked = [p for p in ranked if score_node(p) > -1000]
+    print(f"[proxy] subscription: {len(nodes)} nodes, {len(ranked)} candidates")
+    if os.environ.get("SETUP_PROXY_CONFIG_ONLY") == "1":
+        if ranked:
+            with open(out_path, "w", encoding="utf-8") as f:
+                json.dump(config_from_proxy(ranked[0]), f)
+            print(f"[proxy] top candidate: {ranked[0].get('name')} "
+                  f"({ranked[0].get('type')}, score {score_node(ranked[0])})")
+            return 0
+        return 1
+    binary = ensure_mihomo()
+    for i, proxy in enumerate(ranked[:max_tries], 1):
+        print(f"[proxy] trying {i}/{min(len(ranked), max_tries)}: "
+              f"{proxy.get('name')} ({proxy.get('type')}, score {score_node(proxy)})")
+        if try_node(binary, proxy, out_path):
+            print(f"[proxy] egress via mihomo ok, selected: {proxy.get('name')}")
+            return 0
+        print("[proxy] candidate failed egress, trying next")
+    print("[proxy] all subscription candidates failed")
+    return 1
+
 def main():
-    link = os.environ.get("NODE_LINK", "").strip()
+    sub_url = os.environ.get("SUB_URL", "").strip()
     out_path = sys.argv[1] if len(sys.argv) > 1 else "mihomo.json"
+    if sub_url and run_from_subscription(sub_url, out_path) == 0:
+        return 0
+    if sub_url:
+        print("[proxy] subscription path failed, falling back to NODE_LINK")
+    link = os.environ.get("NODE_LINK", "").strip()
     if not link:
         print("[proxy] NODE_LINK empty, skipping mihomo config")
         return 0
