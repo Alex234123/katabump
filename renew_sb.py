@@ -254,10 +254,25 @@ def pass_turnstile(sb, label):
     # (US/BR/JP/SG/NL) and none issued a token, so this is widget
     # interaction, not IP. Clicking a "Verifying..." widget resets
     # it; give a single click time to finish instead.
+    # Left-align the widget first: SeleniumBase's captcha click
+    # guesses the checkbox at the container's left edge and silently
+    # misses centred widgets (KataBump login form is centred).
+    try:
+        sb.execute_script(
+            "document.querySelectorAll('.cf-turnstile, [data-sitekey]')"
+            ".forEach(e=>{e.style.textAlign='left';e.style.margin='0';"
+            "e.style.display='block';"
+            "if(e.parentElement){e.parentElement.style.textAlign='left';}});"
+        )
+    except Exception as e:
+        print(f"[turnstile:{label}] align-left failed: {e}")
     for attempt in range(1, 3):
         print(f"[turnstile:{label}] gui click {attempt}/2")
         try:
-            sb.uc_gui_click_captcha()
+            if attempt == 1:
+                sb.uc_gui_click_captcha()
+            else:
+                sb.solve_captcha()
         except Exception as e:
             print(f"[turnstile:{label}] click error: {e}")
         for _ in range(45):
