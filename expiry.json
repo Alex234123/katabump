@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-22T10:56:56.312+08:00",
+  "updatedAt": "2026-12-22T11:17:57.926+08:00",
   "servers": [
     {
       "account": "1***@qq.com",
@@ -8,7 +8,7 @@
       "nextRenewable": null,
       "online": null,
       "lastResult": "failed",
-      "lastCheck": "2026-12-22T10:45:45.071+08:00"
+      "lastCheck": "2026-12-22T11:06:44.871+08:00"
     },
     {
       "account": "j***@gmail.com",
@@ -17,7 +17,7 @@
       "nextRenewable": null,
       "online": null,
       "lastResult": "failed",
-      "lastCheck": "2026-12-22T10:50:36.106+08:00"
+      "lastCheck": "2026-12-22T11:11:37.179+08:00"
     },
     {
       "account": "b***@forliion.com",
@@ -26,7 +26,7 @@
       "nextRenewable": null,
       "online": null,
       "lastResult": "failed",
-      "lastCheck": "2026-12-22T10:55:23.734+08:00"
+      "lastCheck": "2026-12-22T11:16:26.087+08:00"
     },
     {
       "account": "1***@qq.com",
@@ -35,18 +35,18 @@
       "nextRenewable": null,
       "online": null,
       "lastResult": "failed",
-      "lastCheck": "2026-12-22T10:56:56.312+08:00"
+      "lastCheck": "2026-12-22T11:17:57.926+08:00"
     }
   ],
   "nodeState": {
-    "lastSelectedHash": "1512451daa537197",
+    "lastSelectedHash": "1da0a4d84f89cb81",
     "failedNodeHashes": [
-      "215ea622cb6ff803",
-      "0a023778c6b81b7a",
-      "5803e2337de303bd",
-      "049db5aaa5bf0bef",
-      "4a70af63c818d76b",
-      "21feed87752e0047"
+      "ec50b4bde53622a5",
+      "5a3b7e5e65dda820",
+      "9b26e4c87d1d8689",
+      "a4e413b8599c1f71",
+      "00f5c1afc6bce779",
+      "778ca259cac83c7e"
     ]
   }
 }
