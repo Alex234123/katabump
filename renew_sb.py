@@ -272,7 +272,9 @@ def pass_turnstile(sb, label):
             if attempt == 1:
                 sb.uc_gui_click_captcha()
             else:
-                sb.solve_captcha()
+                # Tab+Space keyboard path (solve_captcha is CDP-mode
+                # only and does not exist on BaseCase in UC mode).
+                sb.uc_gui_handle_captcha()
         except Exception as e:
             print(f"[turnstile:{label}] click error: {e}")
         for _ in range(45):
