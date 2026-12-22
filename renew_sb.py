@@ -595,10 +595,7 @@ def main():
             record.pop("captchaFailed", None)
             try:
                 kwargs = {"uc": True, "headless": False, "incognito": True,
-                          "window_size": "1920,1080", "locale": "zh-CN",
-                          "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                                        "AppleWebKit/537.36 (KHTML, like Gecko) "
-                                        "Chrome/131.0.0.0 Safari/537.36"}
+                          "window_size": "1280,720"}
                 if proxy:
                     kwargs["proxy"] = proxy
                 with SB(**kwargs) as sb:
