@@ -245,18 +245,22 @@ def pass_turnstile(sb, label):
     Repeated rapid clicks reset the widget (screenshot 2026-12-22:
     stuck on "Verifying..." then "Please complete captcha"), so give
     it time first and between clicks."""
-    for _ in range(12):
+    for _ in range(20):
         if turnstile_token_len(sb) > 0:
             print(f"[turnstile:{label}] token present (auto)")
             return True
         sb.sleep(1)
-    for attempt in range(1, 5):
-        print(f"[turnstile:{label}] gui click {attempt}/4")
+    # One click, long wait: run #142 tried 6 distinct exit IPs
+    # (US/BR/JP/SG/NL) and none issued a token, so this is widget
+    # interaction, not IP. Clicking a "Verifying..." widget resets
+    # it; give a single click time to finish instead.
+    for attempt in range(1, 3):
+        print(f"[turnstile:{label}] gui click {attempt}/2")
         try:
             sb.uc_gui_click_captcha()
         except Exception as e:
             print(f"[turnstile:{label}] click error: {e}")
-        for _ in range(15):
+        for _ in range(45):
             sb.sleep(1)
             if turnstile_token_len(sb) > 0:
                 print(f"[turnstile:{label}] token generated")
@@ -591,7 +595,10 @@ def main():
             record.pop("captchaFailed", None)
             try:
                 kwargs = {"uc": True, "headless": False, "incognito": True,
-                          "window_size": "1280,720"}
+                          "window_size": "1920,1080", "locale": "zh-CN",
+                          "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                                        "AppleWebKit/537.36 (KHTML, like Gecko) "
+                                        "Chrome/131.0.0.0 Safari/537.36"}
                 if proxy:
                     kwargs["proxy"] = proxy
                 with SB(**kwargs) as sb:
@@ -632,6 +639,25 @@ def main():
                 print(f"[tg] account{i} still failing, suppressing repeat notice")
             else:
                 send_telegram(f"❌ 续期失败\n用户: {user.get('username', '')}\n请查看 Action 日志/截图", photo)
+        if i == 1 and ok_count == 0 and record["lastResult"] == "failed":
+            # Same browser + rotated IPs all failed Turnstile; the
+            # remaining accounts will fail identically. Preserve their
+            # previous records and stop instead of burning 15 minutes
+            # and more flagged attempts.
+            print("[main] first account failed after rotation, "
+                  "preserving remaining records and stopping")
+            for j in range(i + 1, len(users) + 1):
+                u2 = users[j - 1]
+                rec2 = {"account": mask_email(u2.get("username", "")),
+                        "name": None, "expiry": None, "nextRenewable": None,
+                        "online": None, "lastResult": "failed",
+                        "lastCheck": now_cst()}
+                if j - 1 < len(prev_servers) and isinstance(prev_servers[j - 1], dict) \
+                        and prev_servers[j - 1].get("account") == rec2["account"]:
+                    for field in ("name", "expiry", "nextRenewable", "online"):
+                        rec2[field] = prev_servers[j - 1].get(field)
+                records.append(rec2)
+            break
 
     with open("expiry.json", "w", encoding="utf-8") as f:
         json.dump({"updatedAt": now_cst(), "servers": records,
