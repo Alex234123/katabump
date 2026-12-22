@@ -19,6 +19,7 @@ how the subscription itself describes this node.
 """
 import base64
 import gzip
+import hashlib
 import json
 import os
 import platform
@@ -244,10 +245,32 @@ def proxy_egress_ok(timeout=10):
     )
     try:
         with opener.open("https://api.ipify.org", timeout=timeout) as resp:
-            return resp.status == 200 and bool(resp.read(64).strip())
+            if not (resp.status == 200 and resp.read(64).strip()):
+                return False
     except Exception as e:
         print(f"[proxy] egress check failed: {type(e).__name__}: {e}")
         return False
+    # Egress alone is not enough (2026-12-22): the head node connected
+    # fine but its exit IP was flagged, so Turnstile never issued a
+    # token and every account failed captcha. Require the real target
+    # to serve the login form through this node too; a Cloudflare
+    # interstitial / 403 here means rotate away before wasting logins.
+    try:
+        req = urllib.request.Request(
+            "https://dashboard.katabump.com/auth/login",
+            headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) "
+                                   "AppleWebKit/537.36 Chrome/120 Safari/537.36"},
+        )
+        with opener.open(req, timeout=timeout) as resp:
+            html = resp.read(200000).decode("utf-8", "replace")
+            if resp.status != 200 or 'type="password"' not in html.replace("'", '"'):
+                print(f"[proxy] dashboard check: status={resp.status} "
+                      f"password_form={'password' in html}")
+                return False
+    except Exception as e:
+        print(f"[proxy] dashboard check failed: {type(e).__name__}: {e}")
+        return False
+    return True
 
 
 def ensure_mihomo():
@@ -396,6 +419,68 @@ def score_node(p):
             score += pts
     return score
 
+def node_hash(proxy):
+    """Stable id for a node without exposing name/server in public files."""
+    key = f"{proxy.get('name','')}|{proxy.get('server','')}|{proxy.get('port','')}"
+    return hashlib.sha256(key.encode()).hexdigest()[:16]
+
+
+def load_node_state():
+    """Node rotation state carried in expiry.json (already committed by
+    the workflow each run, so no workflow change is needed)."""
+    try:
+        with open("expiry.json", encoding="utf-8") as f:
+            state = (json.load(f) or {}).get("nodeState") or {}
+        return state if isinstance(state, dict) else {}
+    except Exception:
+        return {}
+
+
+def ranked_candidates(nodes):
+    """Score, dedupe by server (same host = same egress IP, rotating
+    between its aliases changes nothing), drop last run's failures,
+    and rotate the starting point so consecutive runs do not all hit
+    the same head node until Cloudflare flags it."""
+    ranked = sorted(nodes, key=score_node, reverse=True)
+    ranked = [p for p in ranked if score_node(p) > -1000]
+    seen, deduped = set(), []
+    for p in ranked:
+        host = str(p.get("server", "")).lower()
+        if host in seen:
+            continue
+        seen.add(host)
+        deduped.append(p)
+    state = load_node_state()
+    failed = set(state.get("failedNodeHashes") or [])
+    fresh = [p for p in deduped if node_hash(p) not in failed]
+    if fresh:
+        if len(fresh) < len(deduped):
+            print(f"[proxy] excluded {len(deduped) - len(fresh)} node(s) "
+                  f"that failed Turnstile last run")
+        deduped = fresh
+    last = state.get("lastSelectedHash")
+    if last:
+        hashes = [node_hash(p) for p in deduped]
+        if last in hashes:
+            i = hashes.index(last)
+            deduped = deduped[i + 1:] + deduped[:i + 1]
+            print("[proxy] rotated start past last run's node")
+    return deduped
+
+
+def kill_mihomo():
+    try:
+        with open("mihomo.pid") as f:
+            pid = int(f.read().strip())
+        os.kill(pid, 15)
+    except Exception:
+        pass
+    for _ in range(20):
+        if not port_open(timeout=0.3):
+            break
+        time.sleep(0.3)
+
+
 def config_from_proxy(proxy):
     proxy = dict(proxy)
     proxy["name"] = PROXY_NAME
@@ -460,8 +545,7 @@ def run_from_subscription(sub_url, out_path, max_tries=15):
     except Exception as e:
         print(f"[proxy] subscription fetch/parse failed: {type(e).__name__}")
         return 1
-    ranked = sorted(nodes, key=score_node, reverse=True)
-    ranked = [p for p in ranked if score_node(p) > -1000]
+    ranked = ranked_candidates(nodes)
     print(f"[proxy] subscription: {len(nodes)} nodes, {len(ranked)} candidates")
     if os.environ.get("SETUP_PROXY_CONFIG_ONLY") == "1":
         if ranked:
@@ -477,6 +561,11 @@ def run_from_subscription(sub_url, out_path, max_tries=15):
               f"{proxy.get('name')} ({proxy.get('type')}, score {score_node(proxy)})")
         if try_node(binary, proxy, out_path):
             print(f"[proxy] egress via mihomo ok, selected: {proxy.get('name')}")
+            # Local only (never committed): renew_sb reads which node is
+            # live so it can rotate away if Turnstile rejects this IP.
+            with open("proxy_state.json", "w", encoding="utf-8") as f:
+                json.dump({"selectedHash": node_hash(proxy),
+                           "selectedName": proxy.get("name")}, f)
             return 0
         print("[proxy] candidate failed egress, trying next")
     print("[proxy] all subscription candidates failed")

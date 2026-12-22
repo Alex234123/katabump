@@ -240,22 +240,28 @@ def turnstile_token_len(sb):
 
 
 def pass_turnstile(sb, label):
-    """Click the widget with real OS input until a token exists."""
-    for attempt in range(1, 7):
+    """Wait for auto token, then click widget with real OS input.
+
+    Repeated rapid clicks reset the widget (screenshot 2026-12-22:
+    stuck on "Verifying..." then "Please complete captcha"), so give
+    it time first and between clicks."""
+    for _ in range(12):
         if turnstile_token_len(sb) > 0:
-            print(f"[turnstile:{label}] token present")
+            print(f"[turnstile:{label}] token present (auto)")
             return True
-        print(f"[turnstile:{label}] gui click {attempt}/6")
+        sb.sleep(1)
+    for attempt in range(1, 5):
+        print(f"[turnstile:{label}] gui click {attempt}/4")
         try:
             sb.uc_gui_click_captcha()
         except Exception as e:
             print(f"[turnstile:{label}] click error: {e}")
-        for _ in range(10):
+        for _ in range(15):
             sb.sleep(1)
             if turnstile_token_len(sb) > 0:
                 print(f"[turnstile:{label}] token generated")
                 return True
-    print(f"[turnstile:{label}] no token after 6 clicks")
+    print(f"[turnstile:{label}] no token after clicks")
     return turnstile_token_len(sb) > 0
 
 
@@ -316,7 +322,13 @@ def login(sb, user, idx):
                 return False
     else:
         return False
-    pass_turnstile(sb, f"login{idx}")
+    if not pass_turnstile(sb, f"login{idx}"):
+        # Submitting without a token only earns "Please complete
+        # captcha" and flags the exit IP further. Bail so the caller
+        # can rotate to another node and retry this account.
+        print(f"[login{idx}] no Turnstile token, not submitting")
+        debug_snapshot(sb, f"user_{idx}_login_no_token", user)
+        return "captcha"
     # Submit: prefer a real button click, fall back to Enter in password field.
     clicked = False
     for sel in (
@@ -343,7 +355,7 @@ def login(sb, user, idx):
         if "error=captcha" in url:
             print(f"[login{idx}] bounced back: error=captcha")
             debug_snapshot(sb, f"user_{idx}_login_captcha_bounce", user)
-            return False
+            return "captcha"
     print(f"[login{idx}] still on login page: {sb.get_current_url()}")
     debug_snapshot(sb, f"user_{idx}_login_stuck", user)
     return False
@@ -363,7 +375,11 @@ def renew_one(sb, user, idx, record):
 
 
 def _renew_one(sb, user, idx, record):
-    if not login(sb, user, idx):
+    login_result = login(sb, user, idx)
+    if login_result == "captcha":
+        record["captchaFailed"] = True
+        return False
+    if not login_result:
         debug_snapshot(sb, f"user_{idx}_login_failed", user)
         return False
     sb.uc_open_with_reconnect(f"{BASE}/dashboard", reconnect_time=3)
@@ -472,6 +488,66 @@ def load_users():
     return []
 
 
+# --- node rotation within a run ---
+# One flagged exit IP used to fail every account, every run, because
+# setup_proxy always picked the same head node. Now a captcha failure
+# marks that node failed and rotates mihomo to the next candidate
+# (distinct server) before retrying the same account.
+_TRIED_HASHES = set()
+_FAILED_HASHES = []
+_SELECTED_HASH = None
+
+
+def _init_node_tracking():
+    global _SELECTED_HASH
+    try:
+        with open("proxy_state.json", encoding="utf-8") as f:
+            _SELECTED_HASH = (json.load(f) or {}).get("selectedHash")
+    except Exception:
+        _SELECTED_HASH = None
+    if _SELECTED_HASH:
+        _TRIED_HASHES.add(_SELECTED_HASH)
+
+
+def rotate_node():
+    """Switch mihomo to the next untried subscription candidate."""
+    global _SELECTED_HASH
+    sub_url = os.environ.get("SUB_URL", "").strip()
+    if not sub_url:
+        print("[rotate] SUB_URL not set, cannot rotate")
+        return False
+    try:
+        import setup_proxy as sp
+        nodes = sp.parse_subscription(sp.fetch_subscription(sub_url))
+        candidates = [p for p in sp.ranked_candidates(nodes)
+                      if sp.node_hash(p) not in _TRIED_HASHES]
+    except Exception as e:
+        print(f"[rotate] candidate fetch failed: {type(e).__name__}: {e}")
+        return False
+    print(f"[rotate] {len(candidates)} untried candidate(s)")
+    sp.kill_mihomo()
+    binary = sp.ensure_mihomo()
+    for proxy in candidates[:10]:
+        h = sp.node_hash(proxy)
+        _TRIED_HASHES.add(h)
+        print(f"[rotate] trying {proxy.get('name')} ({proxy.get('type')})")
+        if sp.try_node(binary, proxy, "mihomo.json"):
+            _SELECTED_HASH = h
+            print(f"[rotate] now on {proxy.get('name')}")
+            return True
+    print("[rotate] all candidates failed egress/dashboard check")
+    return False
+
+
+def load_prev_expiry():
+    try:
+        with open("expiry.json", encoding="utf-8") as f:
+            data = json.load(f) or {}
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
 def main():
     users = load_users()
     if not users:
@@ -485,17 +561,21 @@ def main():
             print(f"::add-mask::{u['password']}")
 
     proxy = None
-    if os.environ.get("NODE_LINK"):
+    if os.environ.get("NODE_LINK") or os.environ.get("SUB_URL"):
         proxy = os.environ.get("PROXY_ADDR", "127.0.0.1:1080")
         print(f"[proxy] browser egress via mihomo mixed {proxy}")
     else:
-        print("[proxy] NODE_LINK not set, direct egress (Turnstile likely to fail)")
+        print("[proxy] no NODE_LINK/SUB_URL, direct egress (Turnstile likely to fail)")
     preflight_dashboard(proxy)
+    _init_node_tracking()
+    prev = load_prev_expiry()
+    prev_servers = prev.get("servers") or []
 
     from seleniumbase import SB
 
     records = []
     ok_count = 0
+    rotations = 0
     for i, user in enumerate(users, 1):
         record = {
             "account": mask_email(user.get("username", "")),
@@ -507,16 +587,39 @@ def main():
             "lastCheck": now_cst(),
         }
         print(f"\n=== account {i}/{len(users)} {record['account']} ===")
-        try:
-            kwargs = {"uc": True, "headless": False, "incognito": True,
-                      "window_size": "1280,720"}
-            if proxy:
-                kwargs["proxy"] = proxy
-            with SB(**kwargs) as sb:
-                if renew_one(sb, user, i, record):
-                    ok_count += 1
-        except Exception as e:
-            print(f"[account{i}] error: {e}")
+        for attempt in range(1, 4):
+            record.pop("captchaFailed", None)
+            try:
+                kwargs = {"uc": True, "headless": False, "incognito": True,
+                          "window_size": "1280,720"}
+                if proxy:
+                    kwargs["proxy"] = proxy
+                with SB(**kwargs) as sb:
+                    if renew_one(sb, user, i, record):
+                        ok_count += 1
+                        break
+            except Exception as e:
+                print(f"[account{i}] error: {e}")
+            if record.get("captchaFailed") and attempt < 3 and rotations < 6:
+                if _SELECTED_HASH and _SELECTED_HASH not in _FAILED_HASHES:
+                    _FAILED_HASHES.append(_SELECTED_HASH)
+                print(f"[account{i}] captcha failed on current node, rotating")
+                rotations += 1
+                if rotate_node():
+                    continue
+            break
+        record.pop("captchaFailed", None)
+        # Preserve last known values on failure: writing null expiry
+        # deadlocked the manager bot and spammed TG hourly. Match the
+        # previous record by position + masked account (masks can
+        # collide between accounts).
+        prev_rec = {}
+        if i - 1 < len(prev_servers) and isinstance(prev_servers[i - 1], dict) \
+                and prev_servers[i - 1].get("account") == record["account"]:
+            prev_rec = prev_servers[i - 1]
+        for field in ("name", "expiry", "nextRenewable", "online"):
+            if record.get(field) is None and prev_rec.get(field) is not None:
+                record[field] = prev_rec[field]
         record["lastCheck"] = now_cst()
         records.append(record)
         photo = _LATEST_SHOT.get(i)
@@ -525,11 +628,17 @@ def main():
         elif record["lastResult"] == "not_yet":
             send_telegram(f"⏳ 暂无法续期 (还没到时间)\n用户: {user.get('username', '')}\n到期: {record['expiry']}", photo)
         elif record["lastResult"] == "failed":
-            send_telegram(f"❌ 续期失败\n用户: {user.get('username', '')}\n请查看 Action 日志/截图", photo)
+            if prev_rec.get("lastResult") == "failed":
+                print(f"[tg] account{i} still failing, suppressing repeat notice")
+            else:
+                send_telegram(f"❌ 续期失败\n用户: {user.get('username', '')}\n请查看 Action 日志/截图", photo)
 
     with open("expiry.json", "w", encoding="utf-8") as f:
-        json.dump({"updatedAt": now_cst(), "servers": records}, f,
-                  ensure_ascii=False, indent=2)
+        json.dump({"updatedAt": now_cst(), "servers": records,
+                   "nodeState": {
+                       "lastSelectedHash": _SELECTED_HASH,
+                       "failedNodeHashes": _FAILED_HASHES[-10:],
+                   }}, f, ensure_ascii=False, indent=2)
     print(f"[expiry] wrote expiry.json ({len(records)} records, ok={ok_count})")
     return 0 if ok_count else 1
 
