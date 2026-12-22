@@ -370,9 +370,22 @@ def start_mihomo(binary, config_path):
 SUPPORTED_TYPES = {"trojan", "vless", "hysteria2", "ss", "vmess"}
 
 def fetch_subscription(url):
-    req = urllib.request.Request(url, headers={"User-Agent": "clash.meta"})
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        return resp.read().decode("utf-8", "replace")
+    # Direct, never via HTTP_PROXY env: during in-run rotation the
+    # proxy points at the flagged node and the fetch times out
+    # (run #138), which silently disabled rotation.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    last = None
+    for attempt in range(3):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "clash.meta"})
+            with opener.open(req, timeout=30) as resp:
+                return resp.read().decode("utf-8", "replace")
+        except Exception as e:
+            last = e
+            print(f"[proxy] subscription fetch attempt {attempt + 1} failed: "
+                  f"{type(e).__name__}")
+            time.sleep(3)
+    raise last
 
 def parse_subscription(text):
     try:
@@ -414,6 +427,10 @@ def score_node(p):
         score -= 15
     for kw, pts in (("家宽", 20), ("商宽", 15), ("Premium", 10),
                     ("香港", 8), ("日本", 6), ("新加坡", 6), ("台湾", 6),
+                    # Whole hytron 手机畅享 pool flagged by Turnstile
+                    # 2026-12-22 (01/02/03 all no token); rank below
+                    # other residential nodes but keep as fallback.
+                    ("hytron", -40), ("手机畅享", -40),
                     ("公益", -30), ("免费", -20), ("oh-node", -20)):
         if kw in name:
             score += pts
