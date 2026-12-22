@@ -420,8 +420,13 @@ def score_node(p):
     return score
 
 def node_hash(proxy):
-    """Stable id for a node without exposing name/server in public files."""
-    key = f"{proxy.get('name','')}|{proxy.get('server','')}|{proxy.get('port','')}"
+    """Stable id for a node without exposing name/server in public files.
+
+    Name only, not server: one pool ships many aliases (same name,
+    different servers, shuffled order per fetch), so a server-keyed
+    hash never excluded the pool that just failed (runs #132/#133
+    rotated through 香港hytron-手机畅享01 aliases forever)."""
+    key = str(proxy.get("name", "")).strip()
     return hashlib.sha256(key.encode()).hexdigest()[:16]
 
 
