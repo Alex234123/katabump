@@ -445,10 +445,15 @@ def ranked_candidates(nodes):
     ranked = [p for p in ranked if score_node(p) > -1000]
     seen, deduped = set(), []
     for p in ranked:
-        host = str(p.get("server", "")).lower()
-        if host in seen:
+        # Same server = same egress; same name with different servers
+        # is one load-balanced pool behind many aliases (run #132:
+        # rotation kept landing on 香港hytron-手机畅享01 aliases and
+        # never actually changed exit IP). Dedupe on both.
+        keys = {str(p.get("server", "")).lower(),
+                "name:" + str(p.get("name", "")).strip()}
+        if seen & keys:
             continue
-        seen.add(host)
+        seen |= keys
         deduped.append(p)
     state = load_node_state()
     failed = set(state.get("failedNodeHashes") or [])
