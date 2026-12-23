@@ -1,0 +1,39 @@
+name: API Key Rotate (one-off)
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  rotate:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '20'
+    - name: Install Dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y xvfb python3-tk python3-dev
+        pip install -r requirements-sb.txt cryptography
+        seleniumbase install chromedriver
+    - name: Rotate API key
+      env:
+        USERS_JSON: ${{ secrets.USERS_JSON }}
+        NODE_LINK: ${{ secrets.NODE_LINK }}
+        SUB_URL: ${{ secrets.SUB_URL }}
+      run: python3 setup_proxy.py && xvfb-run --auto-servernum --server-args="-screen 0 1280x720x24" python3 apikey_rotate.py
+    - name: Commit encrypted key
+      if: always()
+      run: |
+        if [ -f apikey.enc.b64 ]; then
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add apikey.enc.b64
+          git commit -m "chore: encrypted api key [skip ci]" || true
+          git pull --rebase origin main || true
+          git push origin HEAD:main
+        else
+          echo "no apikey.enc.b64"
+        fi
