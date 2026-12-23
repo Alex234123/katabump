@@ -431,6 +431,10 @@ def score_node(p):
                     # 2026-12-22 (01/02/03 all no token); rank below
                     # other residential nodes but keep as fallback.
                     ("hytron", -40), ("手机畅享", -40),
+                    # 妮妮 pool: US/DE variants all issued no Turnstile
+                    # token across runs #166-#169 (2026-12-24), while a
+                    # different provider succeeded the same night.
+                    ("妮妮", -40),
                     ("公益", -30), ("免费", -20), ("oh-node", -20)):
         if kw in name:
             score += pts
@@ -477,6 +481,31 @@ def ranked_candidates(nodes):
             continue
         seen |= keys
         deduped.append(p)
+    # Interleave by provider family (last name segment): rotation used
+    # to walk straight through one provider's regional variants
+    # (美国/德国 妮妮...), which share flagged egress reputation, so
+    # "rotating" never actually changed the trust pool. Round-robin
+    # keeps score order within each family but tries a different
+    # family second.
+    def family(p):
+        parts = [s.strip() for s in str(p.get("name", "")).split("-")]
+        if len(parts) > 1:
+            return parts[-1]
+        words = str(p.get("name", "")).split()
+        return words[0] if words else ""
+    families, order = {}, []
+    for p in deduped:
+        fam = family(p)
+        if fam not in families:
+            families[fam] = []
+            order.append(fam)
+        families[fam].append(p)
+    interleaved = []
+    while len(interleaved) < len(deduped):
+        for fam in order:
+            if families[fam]:
+                interleaved.append(families[fam].pop(0))
+    deduped = interleaved
     state = load_node_state()
     failed = set(state.get("failedNodeHashes") or [])
     fresh = [p for p in deduped if node_hash(p) not in failed]

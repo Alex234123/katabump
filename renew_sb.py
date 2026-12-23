@@ -673,11 +673,25 @@ def main():
                 records.append(rec2)
             break
 
+    # Record the final node too if it failed captcha (previously only
+    # nodes we rotated away from were recorded, so the last failed
+    # node was retried first next run), and merge with previous runs'
+    # failures: resetting the list each run meant the same flagged
+    # pool variants came back every hour. Cap at 30 so nodes can
+    # eventually recover; a node that just succeeded is un-failed.
+    if records and records[0].get("lastResult") == "failed" \
+            and _SELECTED_HASH and _SELECTED_HASH not in _FAILED_HASHES:
+        _FAILED_HASHES.append(_SELECTED_HASH)
+    prev_failed = ((prev.get("nodeState") or {}).get("failedNodeHashes")
+                   or [])
+    merged_failed = list(dict.fromkeys(
+        [h for h in prev_failed if h != _SELECTED_HASH or not ok_count]
+        + _FAILED_HASHES))[-30:]
     with open("expiry.json", "w", encoding="utf-8") as f:
         json.dump({"updatedAt": now_cst(), "servers": records,
                    "nodeState": {
                        "lastSelectedHash": _SELECTED_HASH,
-                       "failedNodeHashes": _FAILED_HASHES[-10:],
+                       "failedNodeHashes": merged_failed,
                    }}, f, ensure_ascii=False, indent=2)
     print(f"[expiry] wrote expiry.json ({len(records)} records, ok={ok_count})")
     return 0 if ok_count else 1
