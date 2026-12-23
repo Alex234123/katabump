@@ -1,33 +1,25 @@
-import base64, json, os, re, subprocess, sys, urllib.request, urllib.error, http.cookiejar
+import base64, json, os, subprocess, sys, urllib.request, urllib.error
 import renew_sb as R
 PUB=open("pubkey.pem").read()
 def enc(s):
     open("/tmp/pub.pem","w").write(PUB)
     p=subprocess.run(["openssl","pkeyutl","-encrypt","-pubin","-inkey","/tmp/pub.pem","-pkeyopt","rsa_padding_mode:oaep","-pkeyopt","rsa_oaep_md:sha256"],input=s.encode(),capture_output=True,check=True)
     return base64.b64encode(p.stdout).decode()
-def panel(u,pw,proxy):
-    cj=http.cookiejar.CookieJar(); hs=[urllib.request.HTTPCookieProcessor(cj)]
-    if proxy: hs.append(urllib.request.ProxyHandler({"http":f"http://{proxy}","https":f"http://{proxy}"}))
-    op=urllib.request.build_opener(*hs)
-    def req(m,url,data=None,csrf=None):
-        h={"User-Agent":"Mozilla/5.0","Accept":"application/json"}; b=None
-        if data is not None: b=json.dumps(data).encode(); h["Content-Type"]="application/json"
-        if csrf: h["X-CSRF-TOKEN"]=csrf
-        r=urllib.request.Request(url,data=b,headers=h,method=m)
-        try:
-            with op.open(r,timeout=30) as x: return x.status,x.read().decode(errors="ignore")
-        except urllib.error.HTTPError as e: return e.code,e.read().decode(errors="ignore")
-    st,html=req("GET","https://control.katabump.com/auth/login")
-    m=re.search(r'name="csrf-token" content="([^"]+)"',html); csrf=m.group(1) if m else None
-    print(f"[panel] page {st} csrf={bool(csrf)} recaptcha={'recaptcha' in html.lower()}")
-    st,body=req("POST","https://control.katabump.com/auth/login",{"user":u,"password":pw},csrf)
-    print(f"[panel] login {st} {body[:200]}")
-    if st not in (200,204): return None,None,req
-    st,html=req("GET","https://control.katabump.com/")
-    m=re.search(r'name="csrf-token" content="([^"]+)"',html)
-    if m: csrf=m.group(1)
-    print(f"[panel] home {st}")
-    return op,csrf,req
+JS_KEYS = """
+const cb=arguments[arguments.length-1];
+const csrf=document.querySelector('meta[name=csrf-token]')?.content||'';
+const H={'Accept':'application/json','Content-Type':'application/json','X-CSRF-TOKEN':csrf};
+(async()=>{
+  try{
+    let r=await fetch('/api/client/account/api-keys',{headers:H});
+    let lb=await r.text(); let keys=[]; try{keys=JSON.parse(lb).data||[]}catch(e){}
+    let del=[], descs=keys.map(k=>k.attributes.description);
+    for(const k of keys){ if(k.attributes.description=='Yume2'){ let d=await fetch('/api/client/account/api-keys/'+k.attributes.identifier,{method:'DELETE',headers:H}); del.push(d.status);} }
+    let c=await fetch('/api/client/account/api-keys',{method:'POST',headers:H,body:JSON.stringify({description:'Yume',allowed_ips:[]})});
+    cb({listStatus:r.status,descs,del,createStatus:c.status,createBody:await c.text()});
+  }catch(e){cb({error:String(e)})}
+})();
+"""
 def main():
     users=R.load_users()
     for u in users:
@@ -39,7 +31,7 @@ def main():
     proxy="127.0.0.1:1080" if (os.environ.get("NODE_LINK") or os.environ.get("SUB_URL")) else None
     R._init_node_tracking()
     from seleniumbase import SB
-    creds=None
+    secret=None
     for attempt in range(1,4):
         try:
             kw={"uc":True,"headless":False,"incognito":True,"window_size":"1280,720"}
@@ -54,43 +46,43 @@ def main():
                 sb.uc_open_with_reconnect(f"{R.BASE}/dashboard",reconnect_time=3)
                 sb.wait_for_element("a[href*='/servers/edit?id=']",timeout=30)
                 sb.click("a[href*='/servers/edit?id=']"); sb.sleep(3)
-                print(f"[dash] edit {sb.get_current_url()}")
-                clicked=sb.execute_script("const t=[...document.querySelectorAll('button,a')].find(e=>/access server/i.test(e.innerText||''));if(t){t.click();return t.innerText.trim().slice(0,60);}return null;")
-                print(f"[dash] access {clicked}"); sb.sleep(2)
-                info=sb.execute_script("return {inputs:[...document.querySelectorAll('input')].map(i=>({type:i.type,name:i.name,id:i.id,ph:i.placeholder,len:(i.value||'').length})),links:[...document.querySelectorAll('a')].map(a=>({t:(a.innerText||'').trim().slice(0,40),href:a.href})).filter(x=>/control|server/i.test(x.href+x.t))};")
-                print(f"[dash] modal {json.dumps(info)[:1500]}")
-                vals=sb.execute_script("return [...document.querySelectorAll('input')].filter(i=>i.value).map(i=>({type:i.type,name:i.name,id:i.id,value:i.value}));") or []
+                clicked=sb.execute_script("const t=[...document.querySelectorAll('button,a')].find(e=>/access server/i.test(e.innerText||''));if(t){t.click();return 1;}return 0;")
+                print(f"[dash] access clicked={clicked}"); sb.sleep(2)
+                vals=sb.execute_script("return [...document.querySelectorAll('input')].filter(i=>i.value).map(i=>({type:i.type,name:i.name,value:i.value}));") or []
                 for v in vals: print(f"::add-mask::{v['value']}")
-                print(f"[dash] filled {[(v['type'],v['name'],v['id'],len(v['value'])) for v in vals]}")
-                labels=sb.execute_script("return [...document.querySelectorAll('input')].filter(i=>i.value&&i.type!='hidden').map(i=>{let e=i;for(let k=0;k<4&&e.parentElement;k++)e=e.parentElement;let t=(e.innerText||'').replace(i.value,'<v>').slice(0,160);return {name:i.name,type:i.type,len:i.value.length,ctx:t};});")
-                print(f"[dash] labels {json.dumps(labels)[:2000]}")
                 pw=next((v['value'] for v in vals if v['name']=='actual-passwd'),None)
-                others=[v['value'] for v in vals if v['type']=='text' and v['name'] not in ('actual-passwd','name')]
-                if pw: creds=(others[-1] if others else None,pw)
+                texts=[v['value'] for v in vals if v['type']=='text' and v['name']=='']
+                link=next((t for t in texts if t.startswith('http')),None)
+                ident=next((t for t in texts if not t.startswith('http') and len(t)>8),None)
+                print(f"[dash] pw={bool(pw)} link={bool(link)} ident_len={len(ident) if ident else 0}")
+                if not (pw and link and ident): return 6
+                sb.open(link); sb.sleep(4)
+                print(f"[panel] opened {sb.get_current_url()}")
+                inputs=sb.execute_script("return [...document.querySelectorAll('input')].map(i=>i.type+':'+(i.name||i.id));")
+                print(f"[panel] inputs {inputs}")
+                sb.type("input[type='text']",ident)
+                sb.type("input[type='password']",pw)
+                sb.click("button[type='submit']")
+                for _ in range(25):
+                    sb.sleep(1)
+                    if '/auth/login' not in sb.get_current_url(): break
+                print(f"[panel] after login {sb.get_current_url()}")
+                if '/auth/login' in sb.get_current_url():
+                    print("[panel] login failed, body:", sb.get_text("body")[:500]); return 7
+                out=sb.execute_async_script(JS_KEYS)
+                print(f"[keys] list {out.get('listStatus')} descs={out.get('descs')} del={out.get('del')} create {out.get('createStatus')} err={out.get('error')}")
+                if out.get('createStatus') not in (200,201):
+                    print(str(out.get('createBody'))[:500]); return 8
+                d=json.loads(out['createBody']); secret=(d.get('meta') or {}).get('secret_token') or ''
+                print(f"[keys] new {(d.get('attributes') or {}).get('identifier')} len={len(secret)} prefix={secret[:13]}")
+                if not secret: return 9
+                print(f"::add-mask::{secret}")
+                print("ENCRYPTED_KEY_B64="+enc(secret))
                 break
         except Exception as e:
-            print(f"[dash] attempt {attempt} {type(e).__name__}: {e}")
+            print(f"[attempt {attempt}] {type(e).__name__}: {e}")
             if attempt==3: return 5
-    if not creds or not creds[1]: print("no panel pw"); return 6
-    if not creds[0]: print("no panel user"); return 7
-    op,csrf,req=panel(creds[0],creds[1],proxy)
-    if not op: return 8
-    st,body=req("GET","https://control.katabump.com/api/client/account/api-keys",None,csrf)
-    print(f"[keys] list {st} {body[:600]}")
-    if st!=200: return 9
-    for k in json.loads(body).get("data",[]):
-        a=k.get("attributes",{}); print(f"[keys] {a.get('identifier')} {a.get('description')}")
-        if a.get("description")=="Yume2":
-            st2,_=req("DELETE",f"https://control.katabump.com/api/client/account/api-keys/{a['identifier']}",None,csrf)
-            print(f"[keys] delete Yume2 {st2}")
-    st,body=req("POST","https://control.katabump.com/api/client/account/api-keys",{"description":"Yume","allowed_ips":[]},csrf)
-    print(f"[keys] create {st}")
-    if st not in (200,201): print(body[:500]); return 10
-    d=json.loads(body); secret=(d.get("meta") or {}).get("secret_token") or ""
-    print(f"[keys] new {(d.get('attributes') or {}).get('identifier')} len={len(secret)} prefix={secret[:13]}")
-    if not secret: return 11
-    print(f"::add-mask::{secret}")
-    print("ENCRYPTED_KEY_B64="+enc(secret))
+    if not secret: return 10
     def api(m,url,data=None):
         h={"Authorization":f"Bearer {secret}","Accept":"application/json","Content-Type":"application/json","User-Agent":"curl/8.5.0"}
         r=urllib.request.Request(url,data=json.dumps(data).encode() if data is not None else None,headers=h,method=m)
