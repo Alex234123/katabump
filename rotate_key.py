@@ -62,8 +62,10 @@ def main():
                 vals=sb.execute_script("return [...document.querySelectorAll('input')].filter(i=>i.value).map(i=>({type:i.type,name:i.name,id:i.id,value:i.value}));") or []
                 for v in vals: print(f"::add-mask::{v['value']}")
                 print(f"[dash] filled {[(v['type'],v['name'],v['id'],len(v['value'])) for v in vals]}")
-                pw=next((v['value'] for v in vals if v['type']=='password'),None)
-                others=[v['value'] for v in vals if v['type']!='password']
+                labels=sb.execute_script("return [...document.querySelectorAll('input')].filter(i=>i.value&&i.type!='hidden').map(i=>{let e=i;for(let k=0;k<4&&e.parentElement;k++)e=e.parentElement;let t=(e.innerText||'').replace(i.value,'<v>').slice(0,160);return {name:i.name,type:i.type,len:i.value.length,ctx:t};});")
+                print(f"[dash] labels {json.dumps(labels)[:2000]}")
+                pw=next((v['value'] for v in vals if v['name']=='actual-passwd'),None)
+                others=[v['value'] for v in vals if v['type']=='text' and v['name'] not in ('actual-passwd','name')]
                 if pw: creds=(others[-1] if others else None,pw)
                 break
         except Exception as e:
