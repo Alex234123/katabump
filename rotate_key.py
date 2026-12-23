@@ -60,8 +60,12 @@ def main():
                 print(f"[panel] opened {sb.get_current_url()}")
                 inputs=sb.execute_script("return [...document.querySelectorAll('input')].map(i=>i.type+':'+(i.name||i.id));")
                 print(f"[panel] inputs {inputs}")
+                print("[panel] recaptcha", sb.execute_script("return document.documentElement.innerHTML.toLowerCase().includes('recaptcha')"), "turnstile", sb.execute_script("return document.documentElement.innerHTML.toLowerCase().includes('turnstile')"))
                 sb.type("input[type='text']",ident)
                 sb.type("input[type='password']",pw)
+                try: sb.uc_gui_click_captcha()
+                except Exception as e: print(f"[panel] captcha click err {type(e).__name__}")
+                sb.sleep(3)
                 sb.click("button[type='submit']")
                 for _ in range(25):
                     sb.sleep(1)
