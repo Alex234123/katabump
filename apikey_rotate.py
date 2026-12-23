@@ -63,6 +63,14 @@ def attempt(user):
         """)
         print("[apikey] page info:", json.dumps(info)[:2000])
         print("[apikey] handles:", len(sb.driver.window_handles))
+        go = sb.execute_script("""
+          var els=[...document.querySelectorAll('a,button')];
+          var el=els.find(e=>/go to server/i.test(e.innerText||''));
+          if(el){el.scrollIntoView(); el.click(); return el.href||el.tagName;} return null;
+        """)
+        print("[apikey] go click:", go)
+        sb.sleep(8)
+        print("[apikey] handles2:", len(sb.driver.window_handles))
         # switch to newest tab if opened
         handles = sb.driver.window_handles
         if len(handles) > 1:
