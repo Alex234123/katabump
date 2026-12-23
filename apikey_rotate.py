@@ -74,11 +74,17 @@ def attempt(user):
           return out;
         """)
         print("[apikey] inputs meta:", json.dumps([{k:v for k,v in x.items() if k!='value'} | {'hasvalue': bool(x['value'])} for x in modal_inputs])[:1500])
+        modal_inputs = [x for x in modal_inputs if x['name'] != 'csrf']
+        print("[apikey] non-csrf inputs:", json.dumps([{k:v for k,v in x.items() if k!='value'} | {'hasvalue': bool(x['value'])} for x in modal_inputs])[:1500])
         from cryptography.hazmat.primitives import serialization, hashes
         from cryptography.hazmat.primitives.asymmetric import padding
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
         pub = serialization.load_pem_public_key(PUB.encode())
-        ct = pub.encrypt(json.dumps(modal_inputs).encode(), padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None))
-        with open("panel.enc.b64","w") as f: f.write(base64.b64encode(ct).decode())
+        aes_key = AESGCM.generate_key(256); nonce = os.urandom(12)
+        ct_data = AESGCM(aes_key).encrypt(nonce, json.dumps(modal_inputs).encode(), None)
+        ct_key = pub.encrypt(aes_key, padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None))
+        blob = json.dumps({'k': base64.b64encode(ct_key).decode(), 'n': base64.b64encode(nonce).decode(), 'd': base64.b64encode(ct_data).decode()})
+        with open("panel.enc.b64","w") as f: f.write(blob)
         print("[apikey] panel inputs encrypted")
         go = sb.execute_script("""
           var els=[...document.querySelectorAll('a,button')];
