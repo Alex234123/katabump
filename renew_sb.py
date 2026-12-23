@@ -540,7 +540,7 @@ def rotate_node():
     try:
         import setup_proxy as sp
         nodes = sp.parse_subscription(sp.fetch_subscription(sub_url))
-        candidates = [p for p in sp.ranked_candidates(nodes)
+        candidates = [p for p in sp.ranked_candidates(nodes, rotate=False)
                       if sp.node_hash(p) not in _TRIED_HASHES]
     except Exception as e:
         print(f"[rotate] candidate fetch failed: {type(e).__name__}: {e}")

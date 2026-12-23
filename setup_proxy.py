@@ -462,7 +462,7 @@ def load_node_state():
         return {}
 
 
-def ranked_candidates(nodes):
+def ranked_candidates(nodes, rotate=True):
     """Score, dedupe by server (same host = same egress IP, rotating
     between its aliases changes nothing), drop last run's failures,
     and rotate the starting point so consecutive runs do not all hit
@@ -514,13 +514,20 @@ def ranked_candidates(nodes):
             print(f"[proxy] excluded {len(deduped) - len(fresh)} node(s) "
                   f"that failed Turnstile last run")
         deduped = fresh
-    last = state.get("lastSelectedHash")
+    # Rotate the start only within the top tier. Rotating past a
+    # deep-list last node promoted the flagged tail to the head
+    # (run #170: initial pick and both rotations landed on low-score
+    # pool variants while better nodes sat behind the wrap point).
+    # In-run rotation passes rotate=False: expiry.json still holds
+    # last run's state, so re-rotating there re-picked the same
+    # flagged family the run was trying to escape.
+    last = state.get("lastSelectedHash") if rotate else None
     if last:
-        hashes = [node_hash(p) for p in deduped]
+        hashes = [node_hash(p) for p in deduped[:20]]
         if last in hashes:
             i = hashes.index(last)
-            deduped = deduped[i + 1:] + deduped[:i + 1]
-            print("[proxy] rotated start past last run's node")
+            deduped = deduped[i + 1:20] + deduped[:i + 1] + deduped[20:]
+            print("[proxy] rotated start past last run's node (top tier)")
     return deduped
 
 
