@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-23T16:59:12.069+08:00",
+  "updatedAt": "2026-12-24T00:04:56.095+08:00",
   "servers": [
     {
       "account": "1***@qq.com",
@@ -8,7 +8,7 @@
       "nextRenewable": null,
       "online": null,
       "lastResult": "not_yet",
-      "lastCheck": "2026-12-23T16:56:29.137+08:00"
+      "lastCheck": "2026-12-24T00:02:19.156+08:00"
     },
     {
       "account": "j***@gmail.com",
@@ -17,7 +17,7 @@
       "nextRenewable": null,
       "online": null,
       "lastResult": "not_yet",
-      "lastCheck": "2026-12-23T16:57:24.321+08:00"
+      "lastCheck": "2026-12-24T00:03:11.339+08:00"
     },
     {
       "account": "b***@forliion.com",
@@ -26,7 +26,7 @@
       "nextRenewable": null,
       "online": null,
       "lastResult": "not_yet",
-      "lastCheck": "2026-12-23T16:58:17.129+08:00"
+      "lastCheck": "2026-12-24T00:04:02.647+08:00"
     },
     {
       "account": "1***@qq.com",
@@ -35,11 +35,11 @@
       "nextRenewable": null,
       "online": null,
       "lastResult": "not_yet",
-      "lastCheck": "2026-12-23T16:59:10.255+08:00"
+      "lastCheck": "2026-12-24T00:04:55.129+08:00"
     }
   ],
   "nodeState": {
-    "lastSelectedHash": "ff4297de1c28f99b",
+    "lastSelectedHash": "61a7f900af13fd15",
     "failedNodeHashes": []
   }
 }
