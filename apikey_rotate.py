@@ -51,6 +51,18 @@ def attempt(user):
         """)
         print("[apikey] access click:", clicked)
         sb.sleep(6)
+        info = sb.execute_script("""
+          return {
+            handles: null,
+            forms: [...document.forms].map(f=>[f.method,f.action,[...f.elements].map(e=>e.name+':'+e.type)]),
+            buttons: [...document.querySelectorAll('button')].map(b=>b.innerText.trim().slice(0,40)),
+            links: [...document.querySelectorAll('a')].map(a=>[a.innerText.trim().slice(0,40),a.href]).filter(x=>/control|panel|access|server/i.test(x[0]+x[1])),
+            modals: [...document.querySelectorAll('.modal,.swal2-popup,[role=dialog]')].map(m=>m.className+'|'+(m.querySelector('h1,h2,h3,h4,.modal-title')?.innerText||'')),
+            inputs: [...document.querySelectorAll('input')].map(i=>i.name+':'+i.type+':'+(i.value?'hasvalue':'empty'))
+          };
+        """)
+        print("[apikey] page info:", json.dumps(info)[:2000])
+        print("[apikey] handles:", len(sb.driver.window_handles))
         # switch to newest tab if opened
         handles = sb.driver.window_handles
         if len(handles) > 1:
