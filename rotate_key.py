@@ -63,9 +63,13 @@ def main():
                 print("[panel] recaptcha", sb.execute_script("return document.documentElement.innerHTML.toLowerCase().includes('recaptcha')"), "turnstile", sb.execute_script("return document.documentElement.innerHTML.toLowerCase().includes('turnstile')"))
                 sb.type("input[type='text']",ident)
                 sb.type("input[type='password']",pw)
-                try: sb.uc_gui_click_captcha()
-                except Exception as e: print(f"[panel] captcha click err {type(e).__name__}")
-                sb.sleep(3)
+                for ci in range(4):
+                    try: sb.uc_gui_click_captcha()
+                    except Exception as e: print(f"[panel] captcha click err {type(e).__name__}")
+                    sb.sleep(4)
+                    tok=sb.execute_script("const t=document.querySelector('[name=g-recaptcha-response]');return t?t.value.length:0;")
+                    print(f"[panel] recaptcha token len {tok}")
+                    if tok: break
                 sb.click("button[type='submit']")
                 for _ in range(25):
                     sb.sleep(1)
