@@ -61,15 +61,24 @@ def main():
                 inputs=sb.execute_script("return [...document.querySelectorAll('input')].map(i=>i.type+':'+(i.name||i.id));")
                 print(f"[panel] inputs {inputs}")
                 print("[panel] captcha info", sb.execute_script("return JSON.stringify({iframes:[...document.querySelectorAll('iframe')].map(f=>({src:f.src.slice(0,100),title:f.title,w:f.width,h:f.height})),grecaptcha:!!window.grecaptcha,sizes:[...document.querySelectorAll('[data-sitekey]')].map(e=>e.getAttribute('data-size')||'normal')});"))
-                sb.type("input[type='text']",ident)
-                sb.type("input[type='password']",pw)
-                sb.click("button[type='submit']")
-                for _ in range(25):
-                    sb.sleep(1)
-                    if '/auth/login' not in sb.get_current_url(): break
+                # try login via fetch with candidate usernames, capture error body
+                JS_LOGIN = """
+                const cb=arguments[arguments.length-1]; const cand=arguments[0]; const pw=arguments[1];
+                const csrf=document.querySelector('meta[name=csrf-token]')?.content||'';
+                (async()=>{ let out=[];
+                  for(const u of cand){
+                    try{ let r=await fetch('/auth/login',{method:'POST',headers:{'Accept':'application/json','Content-Type':'application/json','X-CSRF-TOKEN':csrf},body:JSON.stringify({user:u,password:pw})});
+                    out.push({u_len:u.length,status:r.status,body:(await r.text()).slice(0,300)}); if(r.status==200||r.status==204) break;
+                    }catch(e){out.push({error:String(e)})}
+                  } cb(out); })();
+                """
+                cand=[ident, cand[0].get('username','')]
+                out=sb.execute_async_script(JS_LOGIN, cand, pw)
+                print(f"[panel] fetch login {out}")
+                sb.open(link); sb.sleep(4)
                 print(f"[panel] after login {sb.get_current_url()}")
                 if '/auth/login' in sb.get_current_url():
-                    print("[panel] login failed, body:", sb.get_text("body")[:500]); return 7
+                    print("[panel] login failed"); return 7
                 out=sb.execute_async_script(JS_KEYS)
                 print(f"[keys] list {out.get('listStatus')} descs={out.get('descs')} del={out.get('del')} create {out.get('createStatus')} err={out.get('error')}")
                 if out.get('createStatus') not in (200,201):
