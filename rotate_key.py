@@ -59,6 +59,14 @@ def main():
                 import re as _re; txt=_re.sub(r'[\w.+-]+@[\w-]+\.[\w.]+','<email>',txt)
                 print('[dash] body', txt[:2000].replace(chr(10),' | '))
                 if not (pw and link and ident): return 6
+                # inspect Change password tab
+                cp=sb.execute_script("const t=[...document.querySelectorAll('button,a')].find(e=>/change password/i.test(e.innerText||''));if(t){t.click();return 1;}return 0;")
+                sb.sleep(2)
+                print(f"[dash] change-pw clicked {cp} body", sb.get_text('body')[:1200].replace(chr(10),' | '))
+                print("[dash] cp inputs", sb.execute_script("return [...document.querySelectorAll('input')].filter(i=>i.type!='hidden').map(i=>({type:i.type,name:i.name,id:i.id,ph:i.placeholder,len:(i.value||'').length}));"))
+                # back to Access server
+                sb.execute_script("const t=[...document.querySelectorAll('button,a')].find(e=>/access server/i.test(e.innerText||''));if(t)t.click();")
+                sb.sleep(2)
                 # click Go to server in modal (may auto-login via form POST)
                 clicked2=sb.execute_script("const t=[...document.querySelectorAll('button,a,input[type=submit]')].find(e=>/go to server/i.test(e.innerText||e.value||''));if(t){t.click();return t.tagName;}return null;")
                 print(f"[dash] go clicked {clicked2}")
