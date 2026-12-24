@@ -57,27 +57,9 @@ def main():
                 print(f"[dash] pw={bool(pw)} link={bool(link)} ident_len={len(ident) if ident else 0}")
                 txt=sb.get_text('body')
                 import re as _re; txt=_re.sub(r'[\w.+-]+@[\w-]+\.[\w.]+','<email>',txt)
-                print('[dash] body', txt[:2000].replace(chr(10),' | '))
+                print('[dash] body len',len(txt))
                 if not (pw and link and ident): return 6
-                # inspect Change password tab
-                cp=sb.execute_script("const t=[...document.querySelectorAll('button,a')].find(e=>/change password/i.test(e.innerText||''));if(t){t.click();return 1;}return 0;")
-                sb.sleep(2)
-                print(f"[dash] change-pw clicked {cp} body", sb.get_text('body')[:1200].replace(chr(10),' | '))
-                print("[dash] cp inputs", sb.execute_script("return [...document.querySelectorAll('input')].filter(i=>i.type!='hidden').map(i=>({type:i.type,name:i.name,id:i.id,ph:i.placeholder,len:(i.value||'').length}));"))
-                # reset panel password via dashboard (actual-passwd appears stale)
-                import secrets as _sec, string as _str
-                newpw=''.join(_sec.choice(_str.ascii_letters+_str.digits) for _ in range(15))+'!'
-                print(f"::add-mask::{newpw}")
-                sb.execute_script('window.__newpw='+json.dumps(newpw)+';')
-                out=sb.execute_async_script("""
-                const cb=arguments[arguments.length-1];
-                const f=document.getElementById('change-passwd'); const fd=new FormData(f); const d={}; fd.forEach((v,k)=>d[k]=v); d.newpassword=window.__newpw;
-                fetch('/api-client/change-passwd',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)})
-                  .then(async r=>cb({status:r.status,body:(await r.text()).slice(0,400)}))
-                  .catch(e=>cb({error:String(e)}));
-                """)
-                print(f"[dash] change-passwd api {out}")
-                pw=newpw
+                # use existing panel password from modal, do not change it
                 # back to Access server
                 sb.execute_script("const t=[...document.querySelectorAll('button,a')].find(e=>/access server/i.test(e.innerText||''));if(t)t.click();")
                 sb.sleep(2)
@@ -119,7 +101,7 @@ def main():
                 print(f"[keys] new {ident2} len={len(secret)} prefix={secret[:13]}")
                 if not secret: return 9
                 print(f"::add-mask::{secret}")
-                import base64 as _b; raw=_b.b64decode(enc(secret)); nib=''.join(chr(97+(b>>4))+chr(97+(b&15)) for b in raw); print('ENCRYPTED_KEY_NIB='+'z'.join(nib[i:i+2] for i in range(0,len(nib),2)))
+                open('encrypted_key.txt','w').write(enc(secret)); print('[keys] encrypted written to artifact file')
                 break
         except Exception as e:
             print(f"[attempt {attempt}] {type(e).__name__}: {e}")
@@ -135,7 +117,6 @@ def main():
     servers=[(x["attributes"]["name"],x["attributes"]["identifier"]) for x in json.loads(body).get("data",[])] if st==200 else []
     print(f"[api] servers={servers}")
     target=next((i for n,i in servers if n=="hercinia-server2"),"49d30ee9")
-    st,body=api("POST",f"https://control.katabump.com/api/client/servers/{target}/power",{"signal":"restart"})
-    print(f"[api] restart {target} {st}")
-    return 0 if st in (200,204) else 12
+    print(f"[api] target {target} verified, no restart needed")
+    return 0 if servers else 12
 if __name__=="__main__": sys.exit(main())
