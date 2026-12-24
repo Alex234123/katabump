@@ -63,10 +63,16 @@ def main():
                 print("[panel] recaptcha", sb.execute_script("return document.documentElement.innerHTML.toLowerCase().includes('recaptcha')"), "turnstile", sb.execute_script("return document.documentElement.innerHTML.toLowerCase().includes('turnstile')"))
                 sb.type("input[type='text']",ident)
                 sb.type("input[type='password']",pw)
-                for ci in range(4):
-                    try: sb.uc_gui_click_captcha()
-                    except Exception as e: print(f"[panel] captcha click err {type(e).__name__}")
-                    sb.sleep(4)
+                for ci in range(3):
+                    try:
+                        sb.switch_to_frame("iframe[src*='recaptcha']")
+                        sb.click(".recaptcha-checkbox-border")
+                        sb.switch_to_default_content()
+                    except Exception as e:
+                        print(f"[panel] frame click err {type(e).__name__}")
+                        try: sb.switch_to_default_content()
+                        except Exception: pass
+                    sb.sleep(5)
                     tok=sb.execute_script("const t=document.querySelector('[name=g-recaptcha-response]');return t?t.value.length:0;")
                     print(f"[panel] recaptcha token len {tok}")
                     if tok: break
