@@ -64,6 +64,17 @@ def main():
                 sb.sleep(2)
                 print(f"[dash] change-pw clicked {cp} body", sb.get_text('body')[:1200].replace(chr(10),' | '))
                 print("[dash] cp inputs", sb.execute_script("return [...document.querySelectorAll('input')].filter(i=>i.type!='hidden').map(i=>({type:i.type,name:i.name,id:i.id,ph:i.placeholder,len:(i.value||'').length}));"))
+                # reset panel password via dashboard (actual-passwd appears stale)
+                import secrets as _sec, string as _str
+                newpw=''.join(_sec.choice(_str.ascii_letters+_str.digits) for _ in range(16))
+                print(f"::add-mask::{newpw}")
+                sb.type("#newPassword", newpw)
+                sb.execute_script("const c=document.querySelector('#newPassword').closest('form')?.querySelector('input[type=checkbox]'); if(c) c.click();")
+                sb.sleep(4)
+                sb.execute_script("const b=[...document.querySelectorAll('button')].find(e=>e.innerText.trim()=='Change password'); if(b) b.click();")
+                sb.sleep(6)
+                print("[dash] after pw change", sb.get_current_url(), sb.get_text('body')[:800].replace(chr(10),' | '))
+                pw=newpw
                 # back to Access server
                 sb.execute_script("const t=[...document.querySelectorAll('button,a')].find(e=>/access server/i.test(e.innerText||''));if(t)t.click();")
                 sb.sleep(2)
