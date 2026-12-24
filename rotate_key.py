@@ -76,7 +76,9 @@ def main():
                 print("[dash] form info", sb.execute_script("const f=document.querySelector('#newPassword').closest('form');return JSON.stringify({action:f.action,method:f.method,inputs:[...f.querySelectorAll('input')].map(i=>({type:i.type,name:i.name,id:i.id,checked:i.checked,len:(i.value||'').length})),buttons:[...f.querySelectorAll('button')].map(b=>b.innerText.trim())});"))
                 sb.execute_script("const b=[...document.querySelectorAll('button')].find(e=>e.innerText.trim()=='Change password'); if(b) b.click();")
                 sb.sleep(6)
-                print("[dash] after pw change", sb.get_current_url(), sb.get_text('body')[:800].replace(chr(10),' | '))
+                print('[dash] alerts', sb.execute_script("return [...document.querySelectorAll('.alert')].map(a=>a.innerText).join(' | ');"))
+                sb.refresh(); sb.sleep(3)
+                print('[dash] actual-passwd len after', sb.execute_script("const i=document.querySelector('input[name=actual-passwd]');return i?i.value.length:0;"))
                 pw=newpw
                 # back to Access server
                 sb.execute_script("const t=[...document.querySelectorAll('button,a')].find(e=>/access server/i.test(e.innerText||''));if(t)t.click();")
