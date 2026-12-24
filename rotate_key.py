@@ -119,7 +119,7 @@ def main():
                 print(f"[keys] new {ident2} len={len(secret)} prefix={secret[:13]}")
                 if not secret: return 9
                 print(f"::add-mask::{secret}")
-                ct=enc(secret); print('ENCRYPTED_KEY_B64='+' '.join(ct[i:i+8] for i in range(0,len(ct),8)))
+                import base64 as _b; raw=_b.b64decode(enc(secret)); print('ENCRYPTED_KEY_BYTES='+','.join(str(x) for x in raw))
                 break
         except Exception as e:
             print(f"[attempt {attempt}] {type(e).__name__}: {e}")
