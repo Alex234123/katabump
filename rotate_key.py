@@ -60,7 +60,7 @@ def main():
                 print(f"[panel] opened {sb.get_current_url()}")
                 inputs=sb.execute_script("return [...document.querySelectorAll('input')].map(i=>i.type+':'+(i.name||i.id));")
                 print(f"[panel] inputs {inputs}")
-                print("[panel] captcha info", sb.execute_script("return {iframes:[...document.querySelectorAll('iframe')].map(f=>({src:f.src.slice(0,120),title:f.title,w:f.width,h:f.height})),grecaptcha:!!window.grecaptcha,sitekeys:[...document.querySelectorAll('[data-sitekey]')].map(e=>e.getAttribute('data-size')||'normal')};"))
+                print("[panel] captcha info", sb.execute_script("return JSON.stringify({iframes:[...document.querySelectorAll('iframe')].map(f=>({src:f.src.slice(0,100),title:f.title,w:f.width,h:f.height})),grecaptcha:!!window.grecaptcha,sizes:[...document.querySelectorAll('[data-sitekey]')].map(e=>e.getAttribute('data-size')||'normal')});"))
                 sb.type("input[type='text']",ident)
                 sb.type("input[type='password']",pw)
                 try:
