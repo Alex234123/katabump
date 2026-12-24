@@ -60,10 +60,16 @@ def main():
                 print(f"[panel] opened {sb.get_current_url()}")
                 inputs=sb.execute_script("return [...document.querySelectorAll('input')].map(i=>i.type+':'+(i.name||i.id));")
                 print(f"[panel] inputs {inputs}")
-                print("[panel] recaptcha", sb.execute_script("return document.documentElement.innerHTML.toLowerCase().includes('recaptcha')"), "turnstile", sb.execute_script("return document.documentElement.innerHTML.toLowerCase().includes('turnstile')"))
+                print("[panel] captcha info", sb.execute_script("return {iframes:[...document.querySelectorAll('iframe')].map(f=>({src:f.src.slice(0,120),title:f.title,w:f.width,h:f.height})),grecaptcha:!!window.grecaptcha,sitekeys:[...document.querySelectorAll('[data-sitekey]')].map(e=>e.getAttribute('data-size')||'normal')};"))
                 sb.type("input[type='text']",ident)
                 sb.type("input[type='password']",pw)
+                try:
+                    sb.activate_cdp_mode(sb.get_current_url()); sb.sleep(3); sb.solve_captcha(); sb.sleep(5)
+                    print("[panel] cdp solve token", sb.execute_script("const t=document.querySelector('[name=g-recaptcha-response]');return t?t.value.length:0;"))
+                except Exception as e: print(f"[panel] cdp err {type(e).__name__}: {e}")
                 for ci in range(3):
+                    tok0=sb.execute_script("const t=document.querySelector('[name=g-recaptcha-response]');return t?t.value.length:0;")
+                    if tok0: break
                     try:
                         sb.switch_to_frame("iframe[src*='recaptcha']")
                         sb.click(".recaptcha-checkbox-border")
