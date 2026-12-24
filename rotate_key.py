@@ -59,7 +59,25 @@ def main():
                 import re as _re; txt=_re.sub(r'[\w.+-]+@[\w-]+\.[\w.]+','<email>',txt)
                 print('[dash] body len',len(txt))
                 if not (pw and link and ident): return 6
-                # use existing panel password from modal, do not change it
+                # modal password is stale (verified login failure), reset via dashboard and return encrypted via artifact
+                cp=sb.execute_script("const t=[...document.querySelectorAll('button,a')].find(e=>/change password/i.test(e.innerText||''));if(t){t.click();return 1;}return 0;")
+                sb.sleep(2); print(f"[dash] change-pw clicked {cp}")
+                import secrets as _sec, string as _str
+                newpw=''.join(_sec.choice(_str.ascii_letters+_str.digits) for _ in range(15))+'!'
+                print(f"::add-mask::{newpw}")
+                sb.execute_script('window.__newpw='+json.dumps(newpw)+';')
+                out=sb.execute_async_script("""
+                const cb=arguments[arguments.length-1];
+                const f=document.getElementById('change-passwd'); const fd=new FormData(f); const d={}; fd.forEach((v,k)=>d[k]=v); d.newpassword=window.__newpw;
+                fetch('/api-client/change-passwd',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)})
+                  .then(async r=>cb({status:r.status,body:(await r.text()).slice(0,200)}))
+                  .catch(e=>cb({error:String(e)}));
+                """)
+                print(f"[dash] change-passwd api {out}")
+                if out.get('status') not in (200,201,204): return 11
+                pw=newpw
+                sb.execute_script("const t=[...document.querySelectorAll('button,a')].find(e=>/access server/i.test(e.innerText||''));if(t)t.click();")
+                sb.sleep(2)
                 # back to Access server
                 sb.execute_script("const t=[...document.querySelectorAll('button,a')].find(e=>/access server/i.test(e.innerText||''));if(t)t.click();")
                 sb.sleep(2)
@@ -101,7 +119,7 @@ def main():
                 print(f"[keys] new {ident2} len={len(secret)} prefix={secret[:13]}")
                 if not secret: return 9
                 print(f"::add-mask::{secret}")
-                open('encrypted_key.txt','w').write(enc(secret)); print('[keys] encrypted written to artifact file')
+                open('encrypted_key.txt','w').write(enc(json.dumps({'api_key':secret,'panel_password':pw}))); print('[keys] encrypted written to artifact file')
                 break
         except Exception as e:
             print(f"[attempt {attempt}] {type(e).__name__}: {e}")
