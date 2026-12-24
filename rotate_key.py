@@ -11,7 +11,7 @@ const csrf=document.querySelector('meta[name=csrf-token]')?.content||'';
 const H={'Accept':'application/json','Content-Type':'application/json','X-CSRF-TOKEN':csrf};
 (async()=>{
   try{
-    let r=await fetch('https://control.katabump.com/api/client/account/api-keys',{headers:H});
+    let r; for(let i=0;i<5;i++){ try{r=await fetch('https://control.katabump.com/api/client/account/api-keys',{headers:H}); break;}catch(e){await new Promise(x=>setTimeout(x,3000)); if(i==4) throw e;} }
     let lb=await r.text(); let keys=[]; try{keys=JSON.parse(lb).data||[]}catch(e){}
     let del=[], descs=keys.map(k=>k.attributes.description);
     for(const k of keys){ if(['Yume2','Yume'].includes(k.attributes.description)){ let d=await fetch('https://control.katabump.com/api/client/account/api-keys/'+k.attributes.identifier,{method:'DELETE',headers:H}); del.push(d.status);} }
