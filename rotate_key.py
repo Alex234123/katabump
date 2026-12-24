@@ -71,6 +71,7 @@ def main():
                 sb.type("#newPassword", newpw)
                 sb.execute_script("const c=document.querySelector('#newPassword').closest('form')?.querySelector('input[type=checkbox]'); if(c) c.click();")
                 sb.sleep(4)
+                print("[dash] form html", sb.execute_script("const f=document.querySelector('#newPassword').closest('form');return f.outerHTML.replace(/value=\"[^\"]*\"/g,'value=<v>').slice(0,2500);"))
                 print("[dash] form info", sb.execute_script("const f=document.querySelector('#newPassword').closest('form');return JSON.stringify({action:f.action,method:f.method,inputs:[...f.querySelectorAll('input')].map(i=>({type:i.type,name:i.name,id:i.id,checked:i.checked,len:(i.value||'').length})),buttons:[...f.querySelectorAll('button')].map(b=>b.innerText.trim())});"))
                 sb.execute_script("const b=[...document.querySelectorAll('button')].find(e=>e.innerText.trim()=='Change password'); if(b) b.click();")
                 sb.sleep(6)
