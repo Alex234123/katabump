@@ -66,7 +66,7 @@ def main():
                 print("[dash] cp inputs", sb.execute_script("return [...document.querySelectorAll('input')].filter(i=>i.type!='hidden').map(i=>({type:i.type,name:i.name,id:i.id,ph:i.placeholder,len:(i.value||'').length}));"))
                 # reset panel password via dashboard (actual-passwd appears stale)
                 import secrets as _sec, string as _str
-                newpw=''.join(_sec.choice(_str.ascii_letters+_str.digits) for _ in range(16))
+                newpw=''.join(_sec.choice(_str.ascii_letters+_str.digits) for _ in range(15))+'!'
                 print(f"::add-mask::{newpw}")
                 sb.type("#newPassword", newpw)
                 sb.execute_script("const c=document.querySelector('#newPassword').closest('form')?.querySelector('input[type=checkbox]'); if(c) c.click();")
