@@ -63,25 +63,6 @@ def main():
                 print("[panel] captcha info", sb.execute_script("return JSON.stringify({iframes:[...document.querySelectorAll('iframe')].map(f=>({src:f.src.slice(0,100),title:f.title,w:f.width,h:f.height})),grecaptcha:!!window.grecaptcha,sizes:[...document.querySelectorAll('[data-sitekey]')].map(e=>e.getAttribute('data-size')||'normal')});"))
                 sb.type("input[type='text']",ident)
                 sb.type("input[type='password']",pw)
-                try:
-                    sb.activate_cdp_mode(sb.get_current_url()); sb.sleep(3); sb.solve_captcha(); sb.sleep(5)
-                    print("[panel] cdp solve token", sb.execute_script("const t=document.querySelector('[name=g-recaptcha-response]');return t?t.value.length:0;"))
-                except Exception as e: print(f"[panel] cdp err {type(e).__name__}: {e}")
-                for ci in range(3):
-                    tok0=sb.execute_script("const t=document.querySelector('[name=g-recaptcha-response]');return t?t.value.length:0;")
-                    if tok0: break
-                    try:
-                        sb.switch_to_frame("iframe[src*='recaptcha']")
-                        sb.click(".recaptcha-checkbox-border")
-                        sb.switch_to_default_content()
-                    except Exception as e:
-                        print(f"[panel] frame click err {type(e).__name__}")
-                        try: sb.switch_to_default_content()
-                        except Exception: pass
-                    sb.sleep(5)
-                    tok=sb.execute_script("const t=document.querySelector('[name=g-recaptcha-response]');return t?t.value.length:0;")
-                    print(f"[panel] recaptcha token len {tok}")
-                    if tok: break
                 sb.click("button[type='submit']")
                 for _ in range(25):
                     sb.sleep(1)
