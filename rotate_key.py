@@ -55,6 +55,9 @@ def main():
                 link=next((t for t in texts if t.startswith('http')),None)
                 ident=next((t for t in texts if not t.startswith('http') and len(t)>8),None)
                 print(f"[dash] pw={bool(pw)} link={bool(link)} ident_len={len(ident) if ident else 0}")
+                txt=sb.get_text('body')
+                import re as _re; txt=_re.sub(r'[\w.+-]+@[\w-]+\.[\w.]+','<email>',txt)
+                print('[dash] body', txt[:2000].replace(chr(10),' | '))
                 if not (pw and link and ident): return 6
                 sb.open(link); sb.sleep(4)
                 print(f"[panel] opened {sb.get_current_url()}")
