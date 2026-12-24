@@ -73,8 +73,7 @@ def main():
                   } cb(out); })();
                 """
                 usernames=[ident, cand[0].get('username','')]
-                sb.execute_script('window.__cand=JSON.parse(arguments[0]);window.__pw=arguments[1];', json.dumps(usernames))
-                sb.execute_script('window.__pw=arguments[0];', pw)
+                sb.execute_script('window.__cand='+json.dumps(usernames)+';window.__pw='+json.dumps(pw)+';')
                 out=sb.execute_async_script(JS_LOGIN)
                 print(f"[panel] fetch login {out}")
                 sb.open(link); sb.sleep(4)
