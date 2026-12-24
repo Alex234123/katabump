@@ -14,7 +14,7 @@ const H={'Accept':'application/json','Content-Type':'application/json','X-CSRF-T
     let r=await fetch('https://control.katabump.com/api/client/account/api-keys',{headers:H});
     let lb=await r.text(); let keys=[]; try{keys=JSON.parse(lb).data||[]}catch(e){}
     let del=[], descs=keys.map(k=>k.attributes.description);
-    for(const k of keys){ if(k.attributes.description=='Yume2'){ let d=await fetch('https://control.katabump.com/api/client/account/api-keys/'+k.attributes.identifier,{method:'DELETE',headers:H}); del.push(d.status);} }
+    for(const k of keys){ if(['Yume2','Yume'].includes(k.attributes.description)){ let d=await fetch('https://control.katabump.com/api/client/account/api-keys/'+k.attributes.identifier,{method:'DELETE',headers:H}); del.push(d.status);} }
     let c=await fetch('https://control.katabump.com/api/client/account/api-keys',{method:'POST',headers:H,body:JSON.stringify({description:'Yume',allowed_ips:[]})});
     cb({listStatus:r.status,descs,del,createStatus:c.status,createBody:await c.text()});
   }catch(e){cb({error:String(e)})}
@@ -113,11 +113,13 @@ def main():
                 print(f"[keys] list {out.get('listStatus')} descs={out.get('descs')} del={out.get('del')} create {out.get('createStatus')} err={out.get('error')}")
                 if out.get('createStatus') not in (200,201):
                     print(str(out.get('createBody'))[:500]); return 8
-                d=json.loads(out['createBody']); secret=(d.get('meta') or {}).get('secret_token') or ''
-                print(f"[keys] new {(d.get('attributes') or {}).get('identifier')} len={len(secret)} prefix={secret[:13]}")
+                d=json.loads(out['createBody']); tok=(d.get('meta') or {}).get('secret_token') or ''
+                ident2=(d.get('attributes') or {}).get('identifier') or ''
+                secret=ident2+tok
+                print(f"[keys] new {ident2} len={len(secret)} prefix={secret[:13]}")
                 if not secret: return 9
                 print(f"::add-mask::{secret}")
-                print("ENCRYPTED_KEY_B64="+enc(secret))
+                ct=enc(secret); print('ENCRYPTED_KEY_B64='+' '.join(ct[i:i+8] for i in range(0,len(ct),8)))
                 break
         except Exception as e:
             print(f"[attempt {attempt}] {type(e).__name__}: {e}")
