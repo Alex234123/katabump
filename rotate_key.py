@@ -11,11 +11,11 @@ const csrf=document.querySelector('meta[name=csrf-token]')?.content||'';
 const H={'Accept':'application/json','Content-Type':'application/json','X-CSRF-TOKEN':csrf};
 (async()=>{
   try{
-    let r=await fetch('/api/client/account/api-keys',{headers:H});
+    let r=await fetch('https://control.katabump.com/api/client/account/api-keys',{headers:H});
     let lb=await r.text(); let keys=[]; try{keys=JSON.parse(lb).data||[]}catch(e){}
     let del=[], descs=keys.map(k=>k.attributes.description);
-    for(const k of keys){ if(k.attributes.description=='Yume2'){ let d=await fetch('/api/client/account/api-keys/'+k.attributes.identifier,{method:'DELETE',headers:H}); del.push(d.status);} }
-    let c=await fetch('/api/client/account/api-keys',{method:'POST',headers:H,body:JSON.stringify({description:'Yume',allowed_ips:[]})});
+    for(const k of keys){ if(k.attributes.description=='Yume2'){ let d=await fetch('https://control.katabump.com/api/client/account/api-keys/'+k.attributes.identifier,{method:'DELETE',headers:H}); del.push(d.status);} }
+    let c=await fetch('https://control.katabump.com/api/client/account/api-keys',{method:'POST',headers:H,body:JSON.stringify({description:'Yume',allowed_ips:[]})});
     cb({listStatus:r.status,descs,del,createStatus:c.status,createBody:await c.text()});
   }catch(e){cb({error:String(e)})}
 })();
@@ -108,6 +108,7 @@ def main():
                     print(f"[panel] after login {sb.get_current_url()}")
                     if '/auth/login' in sb.get_current_url():
                         print("[panel] login failed"); return 7
+                sb.open('https://control.katabump.com/'); sb.sleep(4); print(f'[panel] home {sb.get_current_url()}')
                 out=sb.execute_async_script(JS_KEYS)
                 print(f"[keys] list {out.get('listStatus')} descs={out.get('descs')} del={out.get('del')} create {out.get('createStatus')} err={out.get('error')}")
                 if out.get('createStatus') not in (200,201):
