@@ -63,7 +63,7 @@ def main():
                 print("[panel] captcha info", sb.execute_script("return JSON.stringify({iframes:[...document.querySelectorAll('iframe')].map(f=>({src:f.src.slice(0,100),title:f.title,w:f.width,h:f.height})),grecaptcha:!!window.grecaptcha,sizes:[...document.querySelectorAll('[data-sitekey]')].map(e=>e.getAttribute('data-size')||'normal')});"))
                 # try login via fetch with candidate usernames, capture error body
                 JS_LOGIN = """
-                const cb=arguments[arguments.length-1]; const cand=arguments[0]; const pw=arguments[1];
+                const cb=arguments[arguments.length-1]; const cand=arguments[0][0]; const pw=arguments[0][1];
                 const csrf=document.querySelector('meta[name=csrf-token]')?.content||'';
                 (async()=>{ let out=[];
                   for(const u of cand){
@@ -72,8 +72,8 @@ def main():
                     }catch(e){out.push({error:String(e)})}
                   } cb(out); })();
                 """
-                cand=[ident, cand[0].get('username','')]
-                out=sb.execute_async_script(JS_LOGIN, cand, pw)
+                usernames=[ident, cand[0].get('username','')]
+                out=sb.execute_async_script(JS_LOGIN, [usernames, pw])
                 print(f"[panel] fetch login {out}")
                 sb.open(link); sb.sleep(4)
                 print(f"[panel] after login {sb.get_current_url()}")
