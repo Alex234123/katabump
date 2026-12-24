@@ -68,17 +68,15 @@ def main():
                 import secrets as _sec, string as _str
                 newpw=''.join(_sec.choice(_str.ascii_letters+_str.digits) for _ in range(15))+'!'
                 print(f"::add-mask::{newpw}")
-                sb.type("#newPassword", newpw)
-                sb.execute_script("const c=document.querySelector('#newPassword').closest('form')?.querySelector('input[type=checkbox]'); if(c) c.click();")
-                sb.sleep(4)
-                print("[dash] scripts", sb.execute_script("return [...document.querySelectorAll('script')].map(x=>x.src||(x.textContent.includes('change-passwd')?x.textContent.slice(0,4000):x.textContent.slice(0,80))).join(' | ').slice(0,3000);"))
-                print("[dash] form html", sb.execute_script("const f=document.querySelector('#newPassword').closest('form');return f.outerHTML.replace(/value=\"[^\"]*\"/g,'value=<v>').slice(0,2500);"))
-                print("[dash] form info", sb.execute_script("const f=document.querySelector('#newPassword').closest('form');return JSON.stringify({action:f.action,method:f.method,inputs:[...f.querySelectorAll('input')].map(i=>({type:i.type,name:i.name,id:i.id,checked:i.checked,len:(i.value||'').length})),buttons:[...f.querySelectorAll('button')].map(b=>b.innerText.trim())});"))
-                sb.execute_script("const b=[...document.querySelectorAll('button')].find(e=>e.innerText.trim()=='Change password'); if(b) b.click();")
-                sb.sleep(6)
-                print('[dash] alerts', sb.execute_script("return [...document.querySelectorAll('.alert')].map(a=>a.innerText).join(' | ');"))
-                sb.refresh(); sb.sleep(3)
-                print('[dash] actual-passwd len after', sb.execute_script("const i=document.querySelector('input[name=actual-passwd]');return i?i.value.length:0;"))
+                sb.execute_script('window.__newpw='+json.dumps(newpw)+';')
+                out=sb.execute_async_script("""
+                const cb=arguments[arguments.length-1];
+                const f=document.getElementById('change-passwd'); const fd=new FormData(f); const d={}; fd.forEach((v,k)=>d[k]=v); d.newpassword=window.__newpw;
+                fetch('/api-client/change-passwd',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)})
+                  .then(async r=>cb({status:r.status,body:(await r.text()).slice(0,400)}))
+                  .catch(e=>cb({error:String(e)}));
+                """)
+                print(f"[dash] change-passwd api {out}")
                 pw=newpw
                 # back to Access server
                 sb.execute_script("const t=[...document.querySelectorAll('button,a')].find(e=>/access server/i.test(e.innerText||''));if(t)t.click();")
