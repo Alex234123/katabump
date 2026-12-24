@@ -59,30 +59,33 @@ def main():
                 import re as _re; txt=_re.sub(r'[\w.+-]+@[\w-]+\.[\w.]+','<email>',txt)
                 print('[dash] body', txt[:2000].replace(chr(10),' | '))
                 if not (pw and link and ident): return 6
-                sb.open(link); sb.sleep(4)
-                print(f"[panel] opened {sb.get_current_url()}")
-                inputs=sb.execute_script("return [...document.querySelectorAll('input')].map(i=>i.type+':'+(i.name||i.id));")
-                print(f"[panel] inputs {inputs}")
-                print("[panel] captcha info", sb.execute_script("return JSON.stringify({iframes:[...document.querySelectorAll('iframe')].map(f=>({src:f.src.slice(0,100),title:f.title,w:f.width,h:f.height})),grecaptcha:!!window.grecaptcha,sizes:[...document.querySelectorAll('[data-sitekey]')].map(e=>e.getAttribute('data-size')||'normal')});"))
-                # try login via fetch with candidate usernames, capture error body
-                JS_LOGIN = """
-                const cb=arguments[arguments.length-1]; const cand=window.__cand; const pw=window.__pw;
-                const csrf=document.querySelector('meta[name=csrf-token]')?.content||'';
-                (async()=>{ let out=[];
-                  for(const u of cand){
-                    try{ let r=await fetch('/auth/login',{method:'POST',headers:{'Accept':'application/json','Content-Type':'application/json','X-CSRF-TOKEN':csrf},body:JSON.stringify({user:u,password:pw})});
-                    out.push({u_len:u.length,status:r.status,body:(await r.text()).slice(0,300)}); if(r.status==200||r.status==204) break;
-                    }catch(e){out.push({error:String(e)})}
-                  } cb(out); })();
-                """
-                usernames=[ident, cand[0].get('username','')]
-                sb.execute_script('window.__cand='+json.dumps(usernames)+';window.__pw='+json.dumps(pw)+';')
-                out=sb.execute_async_script(JS_LOGIN)
-                print(f"[panel] fetch login {out}")
-                sb.open(link); sb.sleep(4)
-                print(f"[panel] after login {sb.get_current_url()}")
+                # click Go to server in modal (may auto-login via form POST)
+                clicked2=sb.execute_script("const t=[...document.querySelectorAll('button,a,input[type=submit]')].find(e=>/go to server/i.test(e.innerText||e.value||''));if(t){t.click();return t.tagName;}return null;")
+                print(f"[dash] go clicked {clicked2}")
+                sb.sleep(6)
+                try: sb.switch_to_newest_tab()
+                except Exception as e: print(f"[dash] tab {type(e).__name__}")
+                print(f"[panel] after go {sb.get_current_url()}")
                 if '/auth/login' in sb.get_current_url():
-                    print("[panel] login failed"); return 7
+                    # fetch login candidates incl name variants
+                    JS_LOGIN = """
+                    const cb=arguments[arguments.length-1]; const cand=window.__cand; const pw=window.__pw;
+                    const csrf=document.querySelector('meta[name=csrf-token]')?.content||'';
+                    (async()=>{ let out=[];
+                      for(const u of cand){
+                        try{ let r=await fetch('/auth/login',{method:'POST',headers:{'Accept':'application/json','Content-Type':'application/json','X-CSRF-TOKEN':csrf},body:JSON.stringify({user:u,password:pw})});
+                        out.push({u_len:u.length,status:r.status,body:(await r.text()).slice(0,200)}); if(r.status==200||r.status==204) break;
+                        }catch(e){out.push({error:String(e)})}
+                      } cb(out); })();
+                    """
+                    usernames=[ident, cand[0].get('username',''), ident+'.49d30ee9', 'hercinia-server2']
+                    sb.execute_script('window.__cand='+json.dumps(usernames)+';window.__pw='+json.dumps(pw)+';')
+                    out=sb.execute_async_script(JS_LOGIN)
+                    print(f"[panel] fetch login {out}")
+                    sb.open(link); sb.sleep(4)
+                    print(f"[panel] after login {sb.get_current_url()}")
+                    if '/auth/login' in sb.get_current_url():
+                        print("[panel] login failed"); return 7
                 out=sb.execute_async_script(JS_KEYS)
                 print(f"[keys] list {out.get('listStatus')} descs={out.get('descs')} del={out.get('del')} create {out.get('createStatus')} err={out.get('error')}")
                 if out.get('createStatus') not in (200,201):
