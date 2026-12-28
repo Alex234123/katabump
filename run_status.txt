@@ -1,12 +1,13 @@
 Katabump Auto Renew - Run Status Log
-Total Runs: 171
-Last Run (BJT): 2026-12-29 03:20:00 CST
-Last Run (UTC): 2026-12-28 19:20:00 UTC
-Last Trigger: schedule
-Last Status: success
-Last Workflow Run: #215 (ID: 52366452538)
+Total Runs: 172
+Last Run (BJT): 2026-12-29 04:22:09 CST
+Last Run (UTC): 2026-12-28 20:22:09 UTC
+Last Trigger: workflow_dispatch
+Last Status: failure
+Last Workflow Run: #217 (ID: 52377565368)
 
 --- Recent History ---
+[2026-12-29 04:22:09 CST] #172 | run=#217 | trigger=workflow_dispatch | status=failure | id=52377565368
 [2026-12-29 03:20:00 CST] #171 | run=#215 | trigger=schedule | status=success | id=52366452538
 [2026-12-29 02:27:49 CST] #170 | run=#214 | trigger=workflow_dispatch | status=success | id=52356577602
 [2026-12-29 01:09:37 CST] #169 | run=#213 | trigger=workflow_dispatch | status=success | id=52343298629
@@ -56,4 +57,3 @@ Last Workflow Run: #215 (ID: 52366452538)
 [2026-12-24 02:23:49 CST] #125 | run=#162 | trigger=workflow_dispatch | status=failure | id=51404311525
 [2026-12-24 01:36:23 CST] #124 | run=#161 | trigger=schedule | status=failure | id=51394561736
 [2026-12-24 01:08:38 CST] #123 | run=#159 | trigger=workflow_dispatch | status=failure | id=51388707512
-[2026-12-24 00:04:57 CST] #122 | run=#157 | trigger=workflow_dispatch | status=success | id=51375900843
