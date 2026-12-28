@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-28T07:27:29.911+08:00",
+  "updatedAt": "2026-12-28T08:08:59.032+08:00",
   "servers": [
     {
       "account": "1***@qq.com",
@@ -8,7 +8,7 @@
       "nextRenewable": null,
       "online": null,
       "lastResult": "not_yet",
-      "lastCheck": "2026-12-28T07:24:54.927+08:00"
+      "lastCheck": "2026-12-28T08:06:20.505+08:00"
     },
     {
       "account": "j***@gmail.com",
@@ -17,29 +17,29 @@
       "nextRenewable": null,
       "online": null,
       "lastResult": "not_yet",
-      "lastCheck": "2026-12-28T07:25:46.667+08:00"
+      "lastCheck": "2026-12-28T08:07:12.052+08:00"
     },
     {
       "account": "b***@forliion.com",
       "name": "hercinia-server2",
-      "expiry": "2026-12-29",
+      "expiry": "2027-01-02",
       "nextRenewable": null,
       "online": null,
-      "lastResult": "not_yet",
-      "lastCheck": "2026-12-28T07:26:37.854+08:00"
+      "lastResult": "renewed",
+      "lastCheck": "2026-12-28T08:08:05.738+08:00"
     },
     {
       "account": "1***@qq.com",
       "name": "Server3",
-      "expiry": "2026-12-29",
+      "expiry": "2027-01-02",
       "nextRenewable": null,
       "online": null,
-      "lastResult": "not_yet",
-      "lastCheck": "2026-12-28T07:27:29.033+08:00"
+      "lastResult": "renewed",
+      "lastCheck": "2026-12-28T08:08:57.876+08:00"
     }
   ],
   "nodeState": {
-    "lastSelectedHash": "2654f5a9fed66f35",
+    "lastSelectedHash": "3faf445becf2ae70",
     "failedNodeHashes": [
       "91efb89ac4eb7a90",
       "994477781acd6550",
