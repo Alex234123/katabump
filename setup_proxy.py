@@ -582,8 +582,8 @@ def try_node(binary, proxy, out_path):
         time.sleep(0.5)
     ok = False
     if port_open():
-        for _ in range(3):
-            if proxy_egress_ok(timeout=8):
+        for _ in range(2):
+            if proxy_egress_ok(timeout=6):
                 ok = True
                 break
             time.sleep(2)
@@ -601,7 +601,7 @@ def try_node(binary, proxy, out_path):
         time.sleep(0.3)
     return None
 
-def run_from_subscription(sub_url, out_path, max_tries=15):
+def run_from_subscription(sub_url, out_path, max_tries=60):
     try:
         text = fetch_subscription(sub_url)
         nodes = parse_subscription(text)
